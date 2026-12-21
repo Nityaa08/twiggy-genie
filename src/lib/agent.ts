@@ -158,7 +158,7 @@ export function trimHistory<T>(messages: T[], max = 30): T[] {
 }
 
 export function modelId() {
-  return process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_MODEL || "gemini-3.5-flash";
 }
 
 /** Rough $ cost from token usage. Prices are per 1M tokens, overridable by env. */

@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { body, json, route } from "@/lib/http";
 import { buildTools, estimateCostUSD, systemPrompt, trimHistory, type ToolTrace } from "@/lib/agent";
 import { getModel, lastUserText, MAX_STEPS } from "@/lib/agent-run";
+import { rateLimit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -11,8 +12,11 @@ export const maxDuration = 120;
 // tool call shows up in the UI as it starts and finishes.
 export const POST = route(async (req) => {
   const user = await requireUser(req);
+  const rl = rateLimit(`agent:${user.id}`, 30, 5 * 60_000);
+  if (!rl.ok) return json({ error: { code: "RATE_LIMITED", message: `Too many messages. Try again in ${rl.retryAfterSec}s.` } }, 429);
   const b = await body<{ messages?: UIMessage[] }>(req);
   if (!Array.isArray(b.messages) || !b.messages.length) return json({ error: { code: "BAD_REQUEST", message: "messages required" } }, 400);
+  b.messages = b.messages.filter((m) => m && (m.role === "user" || m.role === "assistant")).slice(-40);
 
   const started = new Date();
   const trace: ToolTrace[] = [];

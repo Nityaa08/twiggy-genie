@@ -606,6 +606,7 @@ export async function listOrders(user: User, limit = 5) {
     restaurant_id: o.restaurant_id,
     items: (o.items as { dish_id: string; name: string; quantity: number }[]).map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity })),
     total: o.total,
+    deliver_to: o.address,
     placed_at: new Date(o.placed_at).toISOString(),
   }));
 }
