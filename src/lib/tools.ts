@@ -63,6 +63,8 @@ export const TOOL_DEFS = {
       city: z.string(), applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()) }), count: z.number(),
       total_matches: z.number(), restaurants: z.array(restaurant.extend({ min_eta_minutes: z.number(), matching_dishes: z.array(dish) })),
       note: z.string().optional(),
+      query_matched: z.boolean().optional().describe("false when no safe dish matched the query words and other safe options are shown instead"),
+      applied_filters: z.record(z.string(), z.number()).optional(),
     }),
     readOnly: true,
     run: (u: User, a: Parameters<typeof searchRestaurants>[1]) => searchRestaurants(u, a),

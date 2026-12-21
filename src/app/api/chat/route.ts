@@ -1,0 +1,46 @@
+import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from "ai";
+import { requireUser } from "@/lib/auth";
+import { body, json, route } from "@/lib/http";
+import { buildTools, estimateCostUSD, systemPrompt, trimHistory, type ToolTrace } from "@/lib/agent";
+import { getModel, lastUserText, MAX_STEPS } from "@/lib/agent-run";
+
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+// Streaming Genie chat for the web app (G1): text streams as it's written and every
+// tool call shows up in the UI as it starts and finishes.
+export const POST = route(async (req) => {
+  const user = await requireUser(req);
+  const b = await body<{ messages?: UIMessage[] }>(req);
+  if (!Array.isArray(b.messages) || !b.messages.length) return json({ error: { code: "BAD_REQUEST", message: "messages required" } }, 400);
+
+  const started = new Date();
+  const trace: ToolTrace[] = [];
+  const messages = trimHistory(await convertToModelMessages(b.messages.map(({ id: _id, ...m }) => m)));
+  const result = streamText({
+    model: getModel(),
+    system: await systemPrompt(user),
+    messages,
+    tools: buildTools({ user, lastUserText: lastUserText(messages), requestStartedAt: started }, trace),
+    stopWhen: stepCountIs(MAX_STEPS),
+    temperature: 0.2,
+    onFinish: ({ totalUsage }) => {
+      console.log(
+        JSON.stringify({
+          event: "genie_turn",
+          user: user.id,
+          ms: Date.now() - started.getTime(),
+          tools: trace.map((t) => `${t.name}:${t.ok ? "ok" : t.error_code}`),
+          usage: totalUsage,
+          cost_usd: estimateCostUSD({ inputTokens: totalUsage.inputTokens, outputTokens: totalUsage.outputTokens }),
+        }),
+      );
+    },
+  });
+  return result.toUIMessageStreamResponse({
+    onError: (e) => {
+      console.error("[chat]", e);
+      return "Genie hit a snag talking to the model. Please try again.";
+    },
+  });
+});

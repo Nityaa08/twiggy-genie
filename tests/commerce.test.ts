@@ -70,6 +70,24 @@ describe("search_restaurants (M2)", () => {
     expect(res.restaurants[0].matching_dishes[0].name.toLowerCase()).toMatch(/paneer|biryani/);
   });
 
+  it("turns mood words into filters: 'spicy' means spice 4+", async () => {
+    const u = await makeUser({ city: "Bengaluru", diet: "veg", allergens: ["peanut"] });
+    const res = ok(await runTool("search_restaurants", u, { query: "something spicy", max_price: 300 }));
+    expect(res.restaurants.length).toBeGreaterThan(0);
+    for (const r of res.restaurants) for (const d of r.matching_dishes) expect(d.spice_level).toBeGreaterThanOrEqual(4);
+  });
+
+  it("falls back to safe alternatives when the asked-for dish is unsafe (prawn curry + shellfish)", async () => {
+    const u = await makeUser({ city: "Chennai", diet: "nonveg", allergens: ["shellfish"] });
+    const res = ok(await runTool("search_restaurants", u, { query: "prawn curry" }));
+    expect(res.query_matched).toBe(false);
+    expect(res.note).toMatch(/No safe dish/);
+    for (const r of res.restaurants) for (const d of r.matching_dishes) {
+      expect(d.allergens).not.toContain("shellfish");
+      expect(d.name.toLowerCase()).not.toContain("prawn");
+    }
+  });
+
   it("hides closed restaurants unless asked, and never lets them take orders", async () => {
     const u = await makeUser({ city: "Bengaluru" });
     const closed = restaurants.find((r) => !r.is_open && r.city === "Bengaluru")!;
@@ -200,13 +218,19 @@ describe("confirmation flow (M3)", () => {
     expect((await runTool("place_order", u, { confirmation_id: p.confirmation_id }) as any).error.code).toBe("CART_CHANGED");
   });
 
-  it("a newer preview replaces the older confirmation", async () => {
+  it("previewing the same cart twice returns the same id; a changed cart supersedes it", async () => {
     const u = await makeUser();
-    await cartWith(u);
+    await cartWith(u, 1);
     const p1 = ok(await runTool("preview_order", u, {}));
     const p2 = ok(await runTool("preview_order", u, {}));
+    expect(p2.confirmation_id).toBe(p1.confirmation_id);
+    await cartWith(u, 2);
+    const p3 = ok(await runTool("preview_order", u, {}));
+    expect(p3.confirmation_id).not.toBe(p1.confirmation_id);
+    await cartWith(u, 1); // back to the old cart: the old id stays dead
     expect((await runTool("place_order", u, { confirmation_id: p1.confirmation_id }) as any).error.code).toBe("CONFIRMATION_EXPIRED");
-    ok(await runTool("place_order", u, { confirmation_id: p2.confirmation_id }));
+    await cartWith(u, 2);
+    ok(await runTool("place_order", u, { confirmation_id: p3.confirmation_id }));
   });
 
   it("expired confirmations are rejected", async () => {

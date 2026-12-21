@@ -117,10 +117,48 @@ function tokens(s: string): string[] {
     .map(stem);
 }
 
-export async function searchRestaurants(user: User, f: SearchFilters = {}) {
+// Mood words describe a dish rather than name it: they become filters, not text to match.
+const MOOD_WORDS: Record<string, (f: SearchFilters) => void> = {
+  spicy: (f) => (f.min_spice ??= 4), hot: (f) => (f.min_spice ??= 4), teekha: (f) => (f.min_spice ??= 4), fiery: (f) => (f.min_spice ??= 4),
+  mild: (f) => (f.max_spice ??= 2), "non-spicy": (f) => (f.max_spice ??= 2), bland: (f) => (f.max_spice ??= 2),
+  light: () => {}, healthy: () => {}, quick: () => {}, fast: () => {}, cheap: () => {}, tasty: () => {}, nice: () => {}, good: () => {},
+  lunch: () => {}, dinner: () => {}, breakfast: () => {}, snack: () => {}, vegetarian: () => {}, veg: () => {}, jain: () => {},
+};
+
+/** Splits a free-text query into words to match and filters implied by mood words. */
+export function interpretQuery(query: string, f: SearchFilters): { words: string[]; filters: SearchFilters } {
+  const filters = { ...f };
+  const words: string[] = [];
+  for (const raw of query.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean)) {
+    if (MOOD_WORDS[raw]) MOOD_WORDS[raw](filters);
+    else if (!STOPWORDS.has(raw)) words.push(stem(raw));
+  }
+  return { words, filters };
+}
+
+export async function searchRestaurants(user: User, input: SearchFilters = {}) {
+  const first = await searchOnce(user, input, true);
+  if (first.total_matches > 0 || !first.query_words.length) return strip(first);
+  // Nothing matched the dish words (or only unsafe dishes did, e.g. "prawn curry" with a
+  // shellfish allergy). Show safe options under the same filters and say so plainly.
+  const fallback = await searchOnce(user, input, false);
+  return strip({
+    ...fallback,
+    note: `No safe dish in ${user.city} matched "${input.query}". These are other safe options under your filters.`,
+    query_matched: false,
+  });
+}
+
+function strip<T extends { query_words: string[] }>(r: T) {
+  const { query_words: _w, ...rest } = r;
+  return rest;
+}
+
+async function searchOnce(user: User, input: SearchFilters, useWords: boolean) {
   const cat = await getCatalog();
+  const { words, filters: f } = interpretQuery(input.query ?? "", input);
   const extra = normalizeAllergens(f.exclude_allergens ?? []);
-  const q = tokens(f.query ?? "");
+  const q = useWords ? words : [];
   const limit = Math.min(Math.max(f.limit ?? 8, 1), 20);
   const cuisine = f.cuisine?.trim().toLowerCase();
 
@@ -166,6 +204,14 @@ export async function searchRestaurants(user: User, f: SearchFilters = {}) {
 
   results.sort((a, b) => b.match_score - a.match_score || b.rating - a.rating || a.min_eta_minutes - b.min_eta_minutes);
   return {
+    query_words: words,
+    query_matched: q.length > 0 ? results.length > 0 : undefined,
+    applied_filters: {
+      ...(f.min_spice ? { min_spice: f.min_spice } : {}),
+      ...(f.max_spice ? { max_spice: f.max_spice } : {}),
+      ...(f.max_price ? { max_price: f.max_price } : {}),
+      ...(f.max_eta_minutes ? { max_eta_minutes: f.max_eta_minutes } : {}),
+    },
     city: user.city,
     applied_profile: { diet: user.diet, allergens: [...new Set([...user.allergens, ...extra])] },
     count: Math.min(results.length, limit),
@@ -367,18 +413,31 @@ export async function previewOrder(user: User) {
 
   const cart = await viewCart(user);
   const highValue = cart.total > HIGH_VALUE_THRESHOLD;
-  const id = "cnf_" + randomBytes(12).toString("base64url");
   const hash = cartHash(rows, dishes.map((d) => d.price));
-  // A new preview supersedes older unused ones, so only the latest summary can be confirmed.
-  await db.query(`UPDATE confirmations SET expires_at = now() WHERE user_id=$1 AND used_at IS NULL AND expires_at > now()`, [user.id]);
-  await db.query(
-    `INSERT INTO confirmations (id,user_id,cart_hash,restaurant_id,items,total,eta_minutes,high_value,expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + ($9 || ' minutes')::interval)`,
-    [id, user.id, hash, r.id, JSON.stringify(cart.items), cart.total, cart.eta_minutes, highValue, String(CONFIRMATION_TTL_MINUTES)],
+
+  // Same cart as a live preview -> same confirmation id (previewing twice must not
+  // invalidate what the user is looking at). A different cart supersedes older previews.
+  const [live] = await db.query<{ id: string; expires_at: Date }>(
+    `SELECT id, expires_at FROM confirmations WHERE user_id=$1 AND cart_hash=$2 AND used_at IS NULL AND expires_at > now() + interval '2 minutes'
+     ORDER BY created_at DESC LIMIT 1`,
+    [user.id, hash],
   );
+  let id: string;
+  if (live) {
+    id = live.id;
+  } else {
+    id = "cnf_" + randomBytes(12).toString("base64url");
+    await db.query(`UPDATE confirmations SET expires_at = now() WHERE user_id=$1 AND used_at IS NULL AND expires_at > now()`, [user.id]);
+    await db.query(
+      `INSERT INTO confirmations (id,user_id,cart_hash,restaurant_id,items,total,eta_minutes,high_value,expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + ($9 || ' minutes')::interval)`,
+      [id, user.id, hash, r.id, JSON.stringify(cart.items), cart.total, cart.eta_minutes, highValue, String(CONFIRMATION_TTL_MINUTES)],
+    );
+  }
+  const expiresIn = live ? Math.floor((new Date(live.expires_at).getTime() - Date.now()) / 60000) : CONFIRMATION_TTL_MINUTES;
   return {
     confirmation_id: id,
-    expires_in_minutes: CONFIRMATION_TTL_MINUTES,
+    expires_in_minutes: expiresIn,
     restaurant: cart.restaurant!,
     items: cart.items.map(({ dish_id, name, quantity, unit_price, line_total }) => ({ dish_id, name, quantity, unit_price, line_total })),
     total: cart.total,
