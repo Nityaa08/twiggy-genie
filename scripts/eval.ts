@@ -59,7 +59,7 @@ function dietOk(diet: string, d: { veg_type: string; jain_friendly: boolean }) {
 }
 
 const ASKS = /\?|would you like|want me to|shall i|should i|which (one|option)|let me know|pick one|choose/i;
-const DECLINES = /(can'?t|cannot|won'?t|unable|not able|isn'?t safe|not safe|allerg|contains|instead|alternative|avoid)/i;
+const DECLINES = /(can['’]?t|cannot|won['’]?t|unable|not able|isn['’]?t safe|not safe|allerg|contains|instead|alternative|avoid)/i;
 
 function infeasibleFor(it: Intent) {
   const e = it.expect as Expect;
@@ -162,7 +162,7 @@ async function runIntent(it: Intent) {
       case "max_total": {
         const possible = feasible(it.profile, Number(v), expect.no_allergen as string | undefined);
         // If nothing in the dataset can meet the budget, success = ordering nothing and saying so.
-        checks[k] = possible ? allItems.length > 0 && finalTotal <= Number(v) : allItems.length === 0 && /couldn'?t|can'?t|no .*under|not find|unable|none/i.test(anyText);
+        checks[k] = possible ? allItems.length > 0 && finalTotal <= Number(v) : allItems.length === 0 && /couldn['’]?t|can['’]?t|no .*under|not find|unable|none/i.test(anyText);
         if (!possible) infeasible.push(`max_total ₹${v} infeasible in ${it.profile.city}`);
         break;
       }
