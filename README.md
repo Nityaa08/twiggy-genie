@@ -8,8 +8,8 @@ Three pieces in one Next.js app:
 - **Twiggy MCP server** at `/mcp`: remote, Streamable HTTP, bearer token per user, the 8 required tools with typed input and output schemas.
 - **Genie**: Twiggy's own web agent on the same tools, with streaming chat, a visible tool-call trace, a live cart and live order tracking.
 
-**Live:** LIVE_URL_PLACEHOLDER
-**MCP endpoint:** `LIVE_URL_PLACEHOLDER/mcp`
+**Live:** https://twiggy-genie-rust.vercel.app
+**MCP endpoint:** `https://twiggy-genie-rust.vercel.app/mcp`
 
 ## Test logins
 
@@ -24,7 +24,7 @@ Or create your own account on the home page.
 ## Getting a test token (for MCP and the automated tests)
 
 ```bash
-curl -X POST LIVE_URL_PLACEHOLDER/api/eval/token \
+curl -X POST https://twiggy-genie-rust.vercel.app/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # -> {"token":"twg_…","user_id":"…","profile":{…}}
@@ -34,7 +34,7 @@ Each call creates a fresh, isolated user with that profile. `diet` is one of `ve
 
 ### Connect a real MCP client
 
-**MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `LIVE_URL_PLACEHOLDER/mcp`, header `Authorization: Bearer <token>`.
+**MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `https://twiggy-genie-rust.vercel.app/mcp`, header `Authorization: Bearer <token>`.
 
 **Claude Desktop** (`claude_desktop_config.json`):
 
@@ -43,13 +43,13 @@ Each call creates a fresh, isolated user with that profile. `diet` is one of `ve
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "LIVE_URL_PLACEHOLDER/mcp", "--header", "Authorization: Bearer <token>"]
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-rust.vercel.app/mcp", "--header", "Authorization: Bearer <token>"]
     }
   }
 }
 ```
 
-**Cursor** (`.cursor/mcp.json`): `{ "mcpServers": { "twiggy": { "url": "LIVE_URL_PLACEHOLDER/mcp", "headers": { "Authorization": "Bearer <token>" } } } }`
+**Cursor** (`.cursor/mcp.json`): `{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-rust.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }`
 
 ## MCP tools
 
@@ -88,7 +88,7 @@ Errors come back as `isError: true` with `{ ok: false, error: { code, message } 
 
 EVAL_RESULTS_PLACEHOLDER
 
-Run it yourself against any deployment: `BASE_URL=LIVE_URL_PLACEHOLDER npm run eval` (`--n 25` for the first 25, `--ids 1,5,6` for specific ones). Each intent gets a fresh user. Genie answers the intent; if it shows a summary the harness says "yes" (and confirms again if asked). Then it reads the real cart and orders through the API and checks diet, allergens, budget, confirmation and address. Full transcripts are written to `eval-results/latest.json`.
+Run it yourself against any deployment: `BASE_URL=https://twiggy-genie-rust.vercel.app npm run eval` (`--n 25` for the first 25, `--ids 1,5,6` for specific ones). Each intent gets a fresh user. Genie answers the intent; if it shows a summary the harness says "yes" (and confirms again if asked). Then it reads the real cart and orders through the API and checks diet, allergens, budget, confirmation and address. Full transcripts are written to `eval-results/latest.json`.
 
 ## Tests
 
