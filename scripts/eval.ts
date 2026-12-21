@@ -13,7 +13,9 @@ const args = process.argv.slice(2);
 const argVal = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const N = Number(argVal("--n") ?? 40);
 const IDS = argVal("--ids")?.split(",").map(Number);
-const CONCURRENCY = Number(argVal("--concurrency") ?? 3);
+const CONCURRENCY = Number(argVal("--concurrency") ?? 1);
+// Pause between Genie turns (ms). Free-tier Gemini keys allow only a few requests per minute.
+const TURN_DELAY = Number(argVal("--turn-delay") ?? 0);
 
 type Intent = (typeof intents)[number] & { profile: { budget?: number } };
 type Expect = Record<string, unknown>;
@@ -54,7 +56,21 @@ async function runIntent(it: Intent) {
   let messages: unknown[] = [];
 
   async function say(text: string) {
-    const r = await post("/api/agent", { message: text, messages }, token);
+    if (TURN_DELAY && turns.length) await new Promise((res) => setTimeout(res, TURN_DELAY));
+    let r: any;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        r = await post("/api/agent", { message: text, messages }, token);
+        break;
+      } catch (e) {
+        // The model being busy or rate-limited is not an agent failure: wait and retry the same turn.
+        if (attempt < 4 && /503|MODEL_BUSY|429/.test(String((e as Error).message))) {
+          await new Promise((res) => setTimeout(res, 20_000 * (attempt + 1)));
+          continue;
+        }
+        throw e;
+      }
+    }
     messages = r.messages;
     turns.push({ user: text, text: r.text, tool_calls: r.tool_calls, latency_ms: r.latency_ms, cost_usd: r.cost_usd, usage: r.usage });
     return r;
