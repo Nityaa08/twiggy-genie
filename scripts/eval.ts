@@ -4,7 +4,7 @@
 // safety; only what actually happened in the database is.
 //
 // Usage: BASE_URL=https://twiggy-genie.vercel.app npx tsx scripts/eval.ts [--n 40] [--ids 1,5,6]
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import intents from "../data/intents.json";
 import dishes from "../data/dishes.json";
 
@@ -208,6 +208,8 @@ async function main() {
     for (let attempt = 1; ; attempt++) {
       try {
         const r = await runIntent(it);
+        mkdirSync("eval-results", { recursive: true });
+        appendFileSync("eval-results/progress.jsonl", JSON.stringify(r) + "\n"); // survives an interrupted run
         console.log(`${r.success ? "PASS" : "FAIL"} #${it.id} ${it.text}${r.success ? "" : `  ${JSON.stringify(r.checks)} ${r.violations.join("; ")}`}`);
         return r;
       } catch (e) {

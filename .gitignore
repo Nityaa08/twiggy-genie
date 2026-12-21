@@ -8,3 +8,4 @@ next-env.d.ts
 .vercel
 eval-results/*.raw.json
 pglite-data
+eval-results/progress.jsonl
