@@ -28,6 +28,7 @@ export const POST = route(async (req) => {
     tools: buildTools({ user, lastUserText: lastUserText(messages), requestStartedAt: started }, trace),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
+    maxRetries: 1,
     onFinish: ({ totalUsage }) => {
       console.log(
         JSON.stringify({

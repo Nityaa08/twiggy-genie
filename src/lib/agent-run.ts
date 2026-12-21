@@ -1,5 +1,6 @@
 import { generateText, stepCountIs, type LanguageModel, type ModelMessage } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { User } from "./auth";
 import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, type ToolTrace } from "./agent";
 
@@ -26,7 +27,52 @@ export function getModel(): LanguageModel {
   const st = llmKeyStatus();
   if (!st.configured) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
   if (!st.looks_valid) throw new Error(`GOOGLE_GENERATIVE_AI_API_KEY is malformed: ${st.problem}`);
-  return createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY!.trim() })(modelId());
+  const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY!.trim() });
+  const ids = [modelId(), ...fallbackModelIds().filter((m) => m !== modelId())];
+  return withFallback(ids.map((id) => google(id) as unknown as LanguageModelV4));
+}
+
+export function fallbackModelIds() {
+  return (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+/** Overload, rate-limit and unavailable errors are worth retrying on another model; bad requests aren't. */
+export function isTransient(e: unknown): boolean {
+  const err = e as { statusCode?: number; message?: string; isRetryable?: boolean };
+  const msg = String(err?.message ?? "");
+  return err?.statusCode === 429 || err?.statusCode === 503 || err?.statusCode === 500 || err?.statusCode === 404 ||
+    /high demand|overloaded|unavailable|rate limit|quota|resource.?exhausted|not found|try again/i.test(msg);
+}
+
+/**
+ * One model that tries Gemini models in order. If the primary is overloaded (Gemini returns
+ * "high demand" under load), the same request goes to the next model instead of failing the user.
+ */
+export function withFallback(models: LanguageModelV4[]): LanguageModel {
+  const [first] = models;
+  const tryEach = async <T>(fn: (m: LanguageModelV4) => PromiseLike<T>): Promise<T> => {
+    let last: unknown;
+    for (const m of models) {
+      try {
+        return await fn(m);
+      } catch (e) {
+        last = e;
+        if (!isTransient(e)) throw e;
+        console.warn(`[llm] ${m.modelId} failed (${String((e as Error).message).slice(0, 80)}); trying next model`);
+      }
+    }
+    throw last;
+  };
+  const model: LanguageModelV4 = {
+    specificationVersion: "v4",
+    provider: first.provider,
+    modelId: first.modelId,
+    supportedUrls: first.supportedUrls,
+    doGenerate: (opts) => tryEach((m) => m.doGenerate(opts)),
+    doStream: (opts) => tryEach((m) => m.doStream(opts)),
+  };
+  return model as unknown as LanguageModel;
 }
 
 export function lastUserText(messages: ModelMessage[]): string {
@@ -51,6 +97,7 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
     tools: buildTools({ user, lastUserText: lastUserText(messages), requestStartedAt: started }, trace),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
+    maxRetries: 1, // each model gets one retry; withFallback moves on to the next model after that
   });
   const usage = { inputTokens: result.totalUsage.inputTokens ?? 0, outputTokens: result.totalUsage.outputTokens ?? 0 };
   return {

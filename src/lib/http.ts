@@ -16,6 +16,10 @@ export function route<C = unknown>(fn: (req: Request, ctx: C) => Promise<Respons
       if (e instanceof ToolError) return json({ error: { code: e.code, message: e.message } }, e.code === "NOT_FOUND" ? 404 : 400);
       if (e instanceof SyntaxError) return json({ error: { code: "BAD_REQUEST", message: "Body must be valid JSON." } }, 400);
       const msg = (e as Error)?.message ?? "";
+      if (/high demand|overloaded|RetryError|rate limit|quota/i.test(msg) || (e as { name?: string })?.name === "AI_RetryError") {
+        console.error("[route] model unavailable:", msg.slice(0, 200));
+        return json({ error: { code: "MODEL_BUSY", message: "The AI model is busy right now. Please try again in a moment." } }, 503, { "retry-after": "5" });
+      }
       if (msg.includes("GOOGLE_GENERATIVE_AI_API_KEY")) {
         console.error("[route]", msg);
         return json({ error: { code: "LLM_NOT_CONFIGURED", message: "Genie's AI model isn't configured correctly on this server." } }, 503);
