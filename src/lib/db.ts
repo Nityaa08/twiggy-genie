@@ -10,16 +10,18 @@ export interface Db {
   tx<T>(fn: (q: Db["query"]) => Promise<T>): Promise<T>;
 }
 
-let dbPromise: Promise<Db> | null = null;
+// Kept on globalThis: Next.js bundles pages and route handlers separately, and with an
+// in-process database they must still share one instance (and one pool in production).
+const g = globalThis as unknown as { __twiggyDb?: Promise<Db> | null };
 
 export function getDb(): Promise<Db> {
-  if (!dbPromise) {
-    dbPromise = createDb().catch((e) => {
-      dbPromise = null; // let the next request retry instead of caching a failure
+  if (!g.__twiggyDb) {
+    g.__twiggyDb = createDb().catch((e) => {
+      g.__twiggyDb = null; // let the next request retry instead of caching a failure
       throw e;
     });
   }
-  return dbPromise;
+  return g.__twiggyDb;
 }
 
 async function createDb(): Promise<Db> {
@@ -80,5 +82,5 @@ async function createDb(): Promise<Db> {
 
 /** Test helper: drop the cached connection so each test file can start clean. */
 export function __resetDbForTests() {
-  dbPromise = null;
+  g.__twiggyDb = null;
 }
