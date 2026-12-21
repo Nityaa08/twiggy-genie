@@ -16,7 +16,10 @@ export function route<C = unknown>(fn: (req: Request, ctx: C) => Promise<Respons
       if (e instanceof ToolError) return json({ error: { code: e.code, message: e.message } }, e.code === "NOT_FOUND" ? 404 : 400);
       if (e instanceof SyntaxError) return json({ error: { code: "BAD_REQUEST", message: "Body must be valid JSON." } }, 400);
       const msg = (e as Error)?.message ?? "";
-      if (msg.includes("GOOGLE_GENERATIVE_AI_API_KEY")) return json({ error: { code: "LLM_NOT_CONFIGURED", message: "Genie's AI model isn't configured on this server yet." } }, 503);
+      if (msg.includes("GOOGLE_GENERATIVE_AI_API_KEY")) {
+        console.error("[route]", msg);
+        return json({ error: { code: "LLM_NOT_CONFIGURED", message: "Genie's AI model isn't configured correctly on this server." } }, 503);
+      }
       if (/Unknown diet|Twiggy delivers in/.test(msg)) return json({ error: { code: "BAD_REQUEST", message: msg } }, 400);
       console.error("[route]", e);
       return json({ error: { code: "INTERNAL", message: "Internal error" } }, 500);

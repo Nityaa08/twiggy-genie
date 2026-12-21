@@ -1,5 +1,5 @@
 import { generateText, stepCountIs, type LanguageModel, type ModelMessage } from "ai";
-import { google } from "@ai-sdk/google";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { User } from "./auth";
 import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, type ToolTrace } from "./agent";
 
@@ -11,10 +11,22 @@ export function __setTestModel(m: LanguageModel | null) {
   testModel = m;
 }
 
+/** Checks the key's shape without ever revealing it. */
+export function llmKeyStatus(): { configured: boolean; looks_valid: boolean; length: number; problem?: string } {
+  const raw = process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "";
+  const k = raw.trim();
+  if (!k) return { configured: false, looks_valid: false, length: 0, problem: "not set" };
+  if (/[^\x21-\x7e]/.test(k)) return { configured: true, looks_valid: false, length: k.length, problem: "contains spaces, line breaks or non-ASCII characters (paste only the key itself)" };
+  if (k.length < 20 || k.length > 100) return { configured: true, looks_valid: false, length: k.length, problem: "unexpected length for a Gemini API key" };
+  return { configured: true, looks_valid: true, length: k.length };
+}
+
 export function getModel(): LanguageModel {
   if (testModel) return testModel;
-  if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
-  return google(modelId());
+  const st = llmKeyStatus();
+  if (!st.configured) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
+  if (!st.looks_valid) throw new Error(`GOOGLE_GENERATIVE_AI_API_KEY is malformed: ${st.problem}`);
+  return createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY!.trim() })(modelId());
 }
 
 export function lastUserText(messages: ModelMessage[]): string {
