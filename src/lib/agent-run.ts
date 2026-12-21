@@ -1,5 +1,6 @@
 import { generateText, stepCountIs, type LanguageModel, type ModelMessage } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { User } from "./auth";
 import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "./agent";
@@ -24,12 +25,37 @@ export function llmKeyStatus(): { configured: boolean; looks_valid: boolean; len
 
 export function getModel(): LanguageModel {
   if (testModel) return testModel;
-  const st = llmKeyStatus();
-  if (!st.configured) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
-  if (!st.looks_valid) throw new Error(`GOOGLE_GENERATIVE_AI_API_KEY is malformed: ${st.problem}`);
-  const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY!.trim() });
-  const ids = [modelId(), ...fallbackModelIds().filter((m) => m !== modelId())];
-  return withFallback(ids.map((id) => google(id) as unknown as LanguageModelV4));
+  const chain = modelChain();
+  if (!chain.length) {
+    const st = llmKeyStatus();
+    if (!st.configured) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
+    throw new Error(`GOOGLE_GENERATIVE_AI_API_KEY is malformed: ${st.problem}`);
+  }
+  return withFallback(chain);
+}
+
+/** Every usable model, in order. LLM_ORDER picks which provider goes first (default "gemini,groq"). */
+export function modelChain(): LanguageModelV4[] {
+  const order = (process.env.LLM_ORDER ?? "gemini,groq").split(",").map((s) => s.trim().toLowerCase());
+  const byProvider: Record<string, () => LanguageModelV4[]> = {
+    gemini: () => {
+      if (!llmKeyStatus().looks_valid) return [];
+      const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY!.trim() });
+      const ids = [modelId(), ...fallbackModelIds().filter((m) => m !== modelId())];
+      return ids.map((id) => google(id) as unknown as LanguageModelV4);
+    },
+    groq: () => {
+      const key = process.env.GROQ_API_KEY?.trim();
+      if (!key || /[^\x21-\x7e]/.test(key)) return [];
+      const groq = createGroq({ apiKey: key });
+      return groqModelIds().map((id) => groq(id) as unknown as LanguageModelV4);
+    },
+  };
+  return order.flatMap((p) => byProvider[p]?.() ?? []);
+}
+
+export function groqModelIds() {
+  return (process.env.GROQ_MODELS ?? "openai/gpt-oss-120b,llama-3.3-70b-versatile").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 export function fallbackModelIds() {
