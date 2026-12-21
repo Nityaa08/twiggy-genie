@@ -159,7 +159,7 @@ async function searchOnce(user: User, input: SearchFilters, useWords: boolean) {
   const { words, filters: f } = interpretQuery(input.query ?? "", input);
   const extra = normalizeAllergens(f.exclude_allergens ?? []);
   const q = useWords ? words : [];
-  const limit = Math.min(Math.max(f.limit ?? 8, 1), 20);
+  const limit = Math.min(Math.max(Math.round(f.limit || 8), 1), 20);
   const cuisine = f.cuisine?.trim().toLowerCase();
 
   const results: (RestaurantView & { min_eta_minutes: number; matching_dishes: DishView[]; match_score: number })[] = [];

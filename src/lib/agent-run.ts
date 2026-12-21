@@ -68,7 +68,7 @@ export function isTransient(e: unknown): boolean {
   const err = e as { statusCode?: number; message?: string; isRetryable?: boolean };
   const msg = String(err?.message ?? "");
   return err?.statusCode === 429 || err?.statusCode === 503 || err?.statusCode === 500 || err?.statusCode === 404 ||
-    /high demand|overloaded|unavailable|rate limit|quota|resource.?exhausted|not found|try again/i.test(msg);
+    /high demand|overloaded|unavailable|rate limit|quota|resource.?exhausted|not found|try again|tool call validation failed|failed_generation|failed to call a function/i.test(msg);
 }
 
 /**

@@ -40,5 +40,6 @@ describe("model fallback", () => {
     expect(isTransient({ statusCode: 429 })).toBe(true);
     expect(isTransient({ message: "high demand" })).toBe(true);
     expect(isTransient({ statusCode: 400, message: "bad schema" })).toBe(false);
+    expect(isTransient({ statusCode: 400, message: "Tool call validation failed: parameters for tool search_restaurants did not match schema" })).toBe(true);
   });
 });

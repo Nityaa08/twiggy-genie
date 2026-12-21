@@ -55,6 +55,12 @@ describe("search_restaurants (M2)", () => {
     }
   });
 
+  it("treats 0 as 'no filter' (models often send it)", async () => {
+    const u = await makeUser({ city: "Bengaluru", diet: "veg" });
+    const res = ok(await runTool("search_restaurants", u, { min_spice: 0, max_spice: 0, max_price: 0, max_eta_minutes: 0, limit: 0, query: "dosa" }));
+    expect(res.restaurants.length).toBeGreaterThan(0);
+  });
+
   it("ETA = prep + travel from restaurant to user", async () => {
     const u = await makeUser({ city: "Bengaluru" });
     const menu = ok(await runTool("get_menu", u, { restaurant_id: "R001" }));
