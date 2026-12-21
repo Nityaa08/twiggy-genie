@@ -451,6 +451,23 @@ export async function previewOrder(user: User) {
   };
 }
 
+/** The preview the user is looking at, if it's still valid for the cart exactly as it is now. */
+export async function livePreview(user: User, createdBefore: Date) {
+  const cat = await getCatalog();
+  const db = await getDb();
+  const rows = await cartRows(user.id);
+  if (!rows.length) return null;
+  const dishes = rows.map((x) => cat.dishes.get(x.dish_id)!);
+  const hash = cartHash(rows, dishes.map((d) => d.price));
+  const [c] = await db.query<{ id: string; total: number; high_value: boolean }>(
+    `SELECT id, total, high_value FROM confirmations
+      WHERE user_id=$1 AND cart_hash=$2 AND used_at IS NULL AND expires_at > now() AND created_at < $3
+      ORDER BY created_at DESC LIMIT 1`,
+    [user.id, hash, createdBefore],
+  );
+  return c ?? null;
+}
+
 export interface PlaceOrderInput {
   confirmation_id: string;
   confirm_high_value?: boolean;

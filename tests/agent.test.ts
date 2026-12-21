@@ -86,7 +86,7 @@ describe("Genie confirmation gates (in code, not the prompt)", () => {
         () => ({ text: "done" }),
       ]),
     );
-    const out = await runAgentTurn(u, say([], "yes"));
+    const out = await runAgentTurn(u, say([], "yes order a dosa"));
     expect(out.tool_calls.find((t) => t.name === "place_order")!.error_code).toBe("USER_CONFIRMATION_REQUIRED");
   });
 

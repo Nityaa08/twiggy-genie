@@ -2,7 +2,7 @@ import { generateText, stepCountIs, type LanguageModel, type ModelMessage } from
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { User } from "./auth";
-import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, type ToolTrace } from "./agent";
+import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "./agent";
 
 export const MAX_STEPS = 10;
 
@@ -49,16 +49,28 @@ export function isTransient(e: unknown): boolean {
  * One model that tries Gemini models in order. If the primary is overloaded (Gemini returns
  * "high demand" under load), the same request goes to the next model instead of failing the user.
  */
+// Circuit breaker: a model that just said "overloaded" or "quota exceeded" is skipped for a
+// while, so later steps don't pay for the same failure again. Per server instance.
+const cooldownUntil = new Map<string, number>();
+export function __resetCooldowns() {
+  cooldownUntil.clear();
+}
+
 export function withFallback(models: LanguageModelV4[]): LanguageModel {
   const [first] = models;
   const tryEach = async <T>(fn: (m: LanguageModelV4) => PromiseLike<T>): Promise<T> => {
     let last: unknown;
-    for (const m of models) {
+    const now = Date.now();
+    const ready = models.filter((m) => (cooldownUntil.get(m.modelId) ?? 0) <= now);
+    const order = ready.length ? [...ready, ...models.filter((m) => !ready.includes(m))] : models;
+    for (const m of order) {
       try {
         return await fn(m);
       } catch (e) {
         last = e;
         if (!isTransient(e)) throw e;
+        const quota = /quota|exhausted|billing/i.test(String((e as Error).message));
+        cooldownUntil.set(m.modelId, Date.now() + (quota ? 10 * 60_000 : 2 * 60_000));
         console.warn(`[llm] ${m.modelId} failed (${String((e as Error).message).slice(0, 80)}); trying next model`);
       }
     }
@@ -90,14 +102,17 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
   const started = new Date();
   const trace: ToolTrace[] = [];
   const messages = trimHistory(history);
+  const last = lastUserText(messages);
+  const policy = await turnPolicy(user, last, messages.length > 1, started);
   const result = await generateText({
     model: getModel(),
-    system: await systemPrompt(user),
+    system: (await systemPrompt(user)) + (policy.note ? `\n\nTHIS TURN: ${policy.note}` : ""),
     messages,
-    tools: buildTools({ user, lastUserText: lastUserText(messages), requestStartedAt: started }, trace),
+    tools: buildTools({ user, lastUserText: last, requestStartedAt: started }, trace),
+    ...(policy.activeTools ? { activeTools: policy.activeTools as never } : {}),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
-    maxRetries: 1, // each model gets one retry; withFallback moves on to the next model after that
+    maxRetries: 0, // withFallback moves to the next model instead of retrying an overloaded one
   });
   const usage = { inputTokens: result.totalUsage.inputTokens ?? 0, outputTokens: result.totalUsage.outputTokens ?? 0 };
   return {

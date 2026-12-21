@@ -1,7 +1,7 @@
 import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from "ai";
 import { requireUser } from "@/lib/auth";
 import { body, json, route } from "@/lib/http";
-import { buildTools, estimateCostUSD, systemPrompt, trimHistory, type ToolTrace } from "@/lib/agent";
+import { buildTools, estimateCostUSD, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "@/lib/agent";
 import { getModel, lastUserText, MAX_STEPS } from "@/lib/agent-run";
 import { rateLimit } from "@/lib/ratelimit";
 
@@ -21,14 +21,17 @@ export const POST = route(async (req) => {
   const started = new Date();
   const trace: ToolTrace[] = [];
   const messages = trimHistory(await convertToModelMessages(b.messages.map(({ id: _id, ...m }) => m)));
+  const last = lastUserText(messages);
+  const policy = await turnPolicy(user, last, messages.length > 1, started);
   const result = streamText({
     model: getModel(),
-    system: await systemPrompt(user),
+    system: (await systemPrompt(user)) + (policy.note ? `\n\nTHIS TURN: ${policy.note}` : ""),
     messages,
-    tools: buildTools({ user, lastUserText: lastUserText(messages), requestStartedAt: started }, trace),
+    tools: buildTools({ user, lastUserText: last, requestStartedAt: started }, trace),
+    ...(policy.activeTools ? { activeTools: policy.activeTools as never } : {}),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
-    maxRetries: 1,
+    maxRetries: 0,
     onFinish: ({ totalUsage }) => {
       console.log(
         JSON.stringify({

@@ -1,7 +1,8 @@
 import { tool, type ToolSet } from "ai";
 import type { User } from "./auth";
 import { getDb } from "./db";
-import { listOrders, usualOrder } from "./commerce";
+import { listOrders, livePreview, usualOrder } from "./commerce";
+import { getCatalog } from "./catalog";
 import { HIGH_VALUE_THRESHOLD } from "./safety";
 import { runTool, TOOL_DEFS, TOOL_NAMES, type ToolName, type ToolResult } from "./tools";
 
@@ -99,6 +100,66 @@ export function buildTools(ctx: AgentContext, trace: ToolTrace[]): ToolSet {
     });
   }
   return tools;
+}
+
+// ---------------------------------------------------------------------------
+// Turn policy: before the model runs, code decides which tools it may use this turn.
+// ---------------------------------------------------------------------------
+
+let vocab: Set<string> | null = null;
+const FOOD_WORDS = (
+  "food eat eating hungry craving order meal lunch dinner breakfast brunch snack snacks dessert desserts sweet sweets spicy mild hot teekha " +
+  "veg vegetarian vegan jain egg chicken mutton fish prawn prawns paneer rice curry thali dosa idli biryani pizza burger noodles roll rolls " +
+  "chinese indian north south street healthy light salad soup chaat cheap budget usual again repeat same track where status cancel cart menu restaurant " +
+  "drink chai coffee juice khana bhook kuch nashta dal roti naan"
+).split(" ");
+
+async function foodVocab(): Promise<Set<string>> {
+  if (vocab) return vocab;
+  const cat = await getCatalog();
+  const v = new Set(FOOD_WORDS);
+  const add = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((w) => w.length > 2).forEach((w) => {
+    v.add(w);
+    if (w.endsWith("s")) v.add(w.slice(0, -1));
+  });
+  for (const d of cat.dishes.values()) add(d.name);
+  for (const r of cat.restaurants.values()) add(`${r.cuisine} ${r.name}`);
+  return (vocab = v);
+}
+
+/** True when the message gives nothing to search on: no dish, cuisine, craving, meal, budget or order word. */
+export async function isVague(text: string): Promise<boolean> {
+  const v = await foodVocab();
+  const words = text.toLowerCase().replace(/[^a-z0-9₹\s]/g, " ").split(/\s+/).filter(Boolean);
+  if (/₹|\brs\.?\b|\b\d{2,4}\b|minute|min\b/.test(text.toLowerCase())) return false; // a budget or time is something to act on
+  return !words.some((w) => v.has(w) || v.has(w.replace(/s$/, "")));
+}
+
+export interface TurnPolicy {
+  activeTools?: string[];
+  note?: string;
+}
+
+export async function turnPolicy(user: User, lastText: string, hasHistory: boolean, startedAt: Date): Promise<TurnPolicy> {
+  if (isAffirmative(lastText)) {
+    const c = await livePreview(user, startedAt);
+    if (c) {
+      return {
+        activeTools: ["place_order", "view_cart"],
+        note: `The user just said yes to the order summary (confirmation_id ${c.id}, total ₹${c.total}). Call place_order with confirmation_id "${c.id}" now. Don't search or change the cart.`,
+      };
+    }
+  }
+  if (!hasHistory && (await isVague(lastText))) {
+    const cart = await getDb().then((db) => db.query(`SELECT 1 FROM cart_items WHERE user_id=$1 LIMIT 1`, [user.id]));
+    if (!cart.length) {
+      return {
+        activeTools: [],
+        note: "The request doesn't say what to order and there's nothing earlier in the chat to refer to. Ask exactly ONE short clarifying question with 2-3 concrete options that fit the user's diet and city. Don't order anything yet.",
+      };
+    }
+  }
+  return {};
 }
 
 function timeOfDayIST(now = new Date()) {
