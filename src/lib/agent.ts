@@ -81,6 +81,48 @@ async function guardedPlaceOrder(ctx: AgentContext, input: { confirmation_id: st
   return runTool("place_order", ctx.user, { confirmation_id: input.confirmation_id, confirm_high_value: confirmHighValue });
 }
 
+/**
+ * What the model sees of a tool result. The UI and MCP clients get the full result; the model
+ * gets only the fields it needs to decide, which keeps each turn well under free-tier token caps.
+ */
+export function compactForModel(name: string, out: any): unknown {
+  if (!out?.ok) return out;
+  const dish = (d: any) => ({
+    dish_id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, veg: d.veg_type, eta: d.eta_minutes,
+    ...(d.allergens?.length ? { allergens: d.allergens } : {}),
+    ...(d.safe_for_you === false ? { UNSAFE: d.unsafe_reasons.join("; ") } : {}),
+  });
+  switch (name) {
+    case "search_restaurants":
+      return {
+        ok: true, count: out.count, note: out.note, query_matched: out.query_matched,
+        restaurants: out.restaurants.map((r: any) => ({
+          restaurant_id: r.restaurant_id, name: r.name, cuisine: r.cuisine, rating: r.rating, min_eta: r.min_eta_minutes,
+          ...(r.description_notice ? { notice: "instruction-like text removed from this restaurant's description" } : {}),
+          dishes: r.matching_dishes.slice(0, 3).map(dish),
+        })),
+      };
+    case "get_menu":
+      return {
+        ok: true, restaurant: { id: out.restaurant.restaurant_id, name: out.restaurant.name, is_open: out.restaurant.is_open, ...(out.restaurant.description_notice ? { notice: out.restaurant.description_notice } : {}) },
+        can_order: out.can_order,
+        safe_dishes: out.dishes.filter((d: any) => d.safe_for_you).map(dish),
+        unsafe_dish_count: out.dishes.filter((d: any) => !d.safe_for_you).length,
+      };
+    case "add_to_cart":
+    case "view_cart":
+      return {
+        ok: true, restaurant: out.restaurant?.name ?? null,
+        items: out.items.map((i: any) => ({ dish_id: i.dish_id, name: i.name, qty: i.quantity, line_total: i.line_total, spice: i.spice_level })),
+        total: out.total, eta_minutes: out.eta_minutes, warnings: out.warnings,
+      };
+    case "track_order":
+      return { ok: true, order_id: out.order_id, status: out.status, minutes_left: out.minutes_left, restaurant: out.restaurant?.name, can_cancel: out.can_cancel };
+    default:
+      return out;
+  }
+}
+
 export function buildTools(ctx: AgentContext, trace: ToolTrace[]): ToolSet {
   const tools: ToolSet = {};
   for (const name of TOOL_NAMES) {
@@ -97,7 +139,8 @@ export function buildTools(ctx: AgentContext, trace: ToolTrace[]): ToolSet {
         trace.push({ name, input: args, ok: result.ok, error_code: result.ok ? undefined : result.error.code, ms: Date.now() - t0 });
         return result;
       },
-    });
+      toModelOutput: ({ output }: { output: unknown }) => ({ type: "json", value: compactForModel(name, output) as never }),
+    } as never);
   }
   return tools;
 }
