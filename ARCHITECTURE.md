@@ -87,11 +87,16 @@ guarantee. Genie adds two more gates in `agent.ts`: the user's latest message mu
 the summary must have been created in an earlier turn (so the model can't preview and order in one
 breath). Above ₹2,000, Genie needs two separate yeses; MCP clients must pass `confirm_high_value: true`.
 
-**How Genie decides to ask vs act.** Act when the request names a dish, cuisine or craving that maps
-to filters; ask exactly one question (with options) when there is nothing to search on ("something
-nice") or the message points at nothing ("make it two" with an empty cart). This is prompt-level
-judgement, measured by the `asks_clarifying_question` evals. The irreversible step (placing an order)
-is never left to judgement: it's gated in code.
+**How Genie decides to ask vs act.** Act when the request names a dish, cuisine, craving, budget or time;
+ask exactly one question (with options) when there is nothing to search on ("something nice") or the
+message points at nothing ("make it two" with an empty cart). This started as prompt guidance; the evals
+showed the model ordering anyway, so `turnPolicy()` decides it in code: a vague first message (no word
+from the menu vocabulary) gets no tools, so the model can only ask. A clear "yes" to a summary that was
+delivered to the user gets only `place_order`. The irreversible step is never left to judgement.
+
+**Model chain.** `LLM_ORDER` puts Groq or Gemini first; each provider has a list of models. An
+overloaded, rate-limited, quota-exhausted or retired model, or one whose tool call the provider rejects,
+moves the same request to the next model, and a circuit breaker skips it for a few minutes.
 
 **Guardrails in code.** `add_to_cart`, `preview_order` and `place_order` each re-check diet and
 allergens against the profile (plus any allergens mentioned in the chat via `exclude_allergens`), so a
