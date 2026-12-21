@@ -5,6 +5,7 @@ import { makeUser } from "./helpers";
 import { isVague, turnPolicy } from "@/lib/agent";
 import { __setTestModel, runAgentTurn } from "@/lib/agent-run";
 import { runTool } from "@/lib/tools";
+import { markPreviewsShown } from "@/lib/commerce";
 
 const r001 = dishes.find((d) => d.restaurant_id === "R001" && !d.allergens.length && d.veg_type === "veg")!;
 
@@ -38,6 +39,7 @@ describe("ask vs act (decided in code)", () => {
     const u = await makeUser({ diet: "veg" });
     await runTool("add_to_cart", u, { dish_id: r001.id });
     const p: any = await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     await new Promise((r) => setTimeout(r, 5));
     const pol = await turnPolicy(u, "yes", true, new Date());
     expect(pol.activeTools).toEqual(["place_order", "view_cart"]);
@@ -48,6 +50,7 @@ describe("ask vs act (decided in code)", () => {
     const u = await makeUser({ diet: "veg" });
     await runTool("add_to_cart", u, { dish_id: r001.id });
     await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     await runTool("add_to_cart", u, { dish_id: r001.id }); // now 2: cart differs from the preview
     await new Promise((r) => setTimeout(r, 5));
     expect((await turnPolicy(u, "yes", true, new Date())).activeTools).toBeUndefined();

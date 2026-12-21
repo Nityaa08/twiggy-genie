@@ -2,7 +2,9 @@ import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from 
 import { requireUser } from "@/lib/auth";
 import { body, json, route } from "@/lib/http";
 import { buildTools, estimateCostUSD, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "@/lib/agent";
-import { getModel, lastUserText, MAX_STEPS } from "@/lib/agent-run";
+import { getModel, lastUserText, MAX_STEPS, userTexts } from "@/lib/agent-run";
+import { statedBudget } from "@/lib/agent";
+import { markPreviewsShown } from "@/lib/commerce";
 import { rateLimit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
@@ -27,12 +29,13 @@ export const POST = route(async (req) => {
     model: getModel(),
     system: (await systemPrompt(user)) + (policy.note ? `\n\nTHIS TURN: ${policy.note}` : ""),
     messages,
-    tools: buildTools({ user, lastUserText: last, requestStartedAt: started }, trace),
+    tools: buildTools({ user, lastUserText: last, requestStartedAt: started, statedBudget: statedBudget(userTexts(messages)) }, trace),
     ...(policy.activeTools ? { activeTools: policy.activeTools as never } : {}),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
     maxRetries: 0,
-    onFinish: ({ totalUsage }) => {
+    onFinish: async ({ totalUsage }) => {
+      await markPreviewsShown(user, started).catch(() => {}); // the summary has been streamed to the user
       console.log(
         JSON.stringify({
           event: "genie_turn",

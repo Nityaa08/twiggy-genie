@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS confirmations (
   order_id           TEXT
 );
 CREATE INDEX IF NOT EXISTS confirmations_user_idx ON confirmations(user_id);
+-- Set when the turn that created a preview actually reached the user (Genie only).
+ALTER TABLE confirmations ADD COLUMN IF NOT EXISTS shown_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS orders (
   id               TEXT PRIMARY KEY,

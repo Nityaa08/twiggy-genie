@@ -17,15 +17,37 @@ const AFFIRM =
   /^\s*(yes|yess+|y|yeah|yea|yep|yup|ya|haan+|han|ha|ji|ji haan|ok|okay|okk+|sure|confirm(ed)?|go ahead|go for it|place (it|the order|order)|order it|book it|do it|proceed|please do|correct|sounds good|perfect|done|bilkul|kar do|haan kar do|chalo)\b/i;
 
 /** True only for a clear yes, with nothing that sounds like a change of mind. */
+// After the yes, only polite filler may follow. "yes, the first option please" is a choice,
+// not approval of a summary, so it doesn't count.
+const FILLER = new Set(
+  ("please pls plz go ahead place it the order order it confirm confirmed i do thanks thank you thx sure ok okay now that's that is " +
+   "fine good great perfect correct right yes yeah yep haan ha ji kar do chalo bilkul the amount amount for rs inr").split(" "),
+);
+
 export function isAffirmative(text: string | undefined | null): boolean {
   const t = String(text ?? "").trim();
   if (!t || t.length > 80) return false;
-  return AFFIRM.test(t) && !NEGATION.test(t.replace(AFFIRM, ""));
+  if (!AFFIRM.test(t)) return false;
+  const rest = t.replace(AFFIRM, "");
+  if (NEGATION.test(rest)) return false;
+  const words = rest.toLowerCase().replace(/₹\s*[\d,]+|\b\d[\d,]*\b/g, " ").replace(/[^a-z\s']/g, " ").split(/\s+/).filter(Boolean);
+  return words.every((w) => FILLER.has(w));
+}
+
+/** The latest budget the user stated in this chat ("under ₹300", "below 350", "within 500"), if any. */
+export function statedBudget(userTexts: string[]): number | null {
+  for (let i = userTexts.length - 1; i >= 0; i--) {
+    const m = userTexts[i].toLowerCase().match(/(?:under|below|less than|within|max(?:imum)?|up ?to|upto|budget(?: of| is)?)\s*(?:₹|rs\.?|inr)?\s*(\d{2,6})/);
+    if (m) return Number(m[1]);
+  }
+  return null;
 }
 
 export interface AgentContext {
   user: User;
   lastUserText: string;
+  /** Budget the user stated in this conversation; preview_order refuses carts above it. */
+  statedBudget?: number | null;
   /** When this request started. A confirmation created during this request hasn't been shown to the user yet. */
   requestStartedAt: Date;
 }
@@ -50,16 +72,16 @@ async function guardedPlaceOrder(ctx: AgentContext, input: { confirmation_id: st
     };
   }
   const db = await getDb();
-  const [c] = await db.query<{ id: string; created_at: Date; high_value: boolean; high_value_ack_at: Date | null; total: number }>(
-    `SELECT id, created_at, high_value, high_value_ack_at, total FROM confirmations WHERE id=$1 AND user_id=$2`,
+  const [c] = await db.query<{ id: string; created_at: Date; high_value: boolean; high_value_ack_at: Date | null; total: number; shown_at: Date | null }>(
+    `SELECT id, created_at, high_value, high_value_ack_at, total, shown_at FROM confirmations WHERE id=$1 AND user_id=$2`,
     [String(input.confirmation_id ?? "").trim(), ctx.user.id],
   );
-  if (c && new Date(c.created_at) >= ctx.requestStartedAt) {
+  if (c && (new Date(c.created_at) >= ctx.requestStartedAt || !c.shown_at || new Date(c.shown_at) >= ctx.requestStartedAt)) {
     return {
       ok: false,
       error: {
         code: "USER_CONFIRMATION_REQUIRED",
-        message: "Not placed. This summary was created in this same turn, so the user hasn't seen it yet. Show it and wait for their yes.",
+        message: "Not placed. The user hasn't seen this summary yet (it was created this turn, or the turn that made it never reached them). Show it and wait for their yes.",
       },
     };
   }
@@ -134,8 +156,14 @@ export function buildTools(ctx: AgentContext, trace: ToolTrace[]): ToolSet {
       inputSchema: input as never,
       execute: async (args: unknown) => {
         const t0 = Date.now();
-        const result =
-          name === "place_order" ? await guardedPlaceOrder(ctx, args as { confirmation_id: string }) : await runTool(name as ToolName, ctx.user, args);
+        let result: ToolResult;
+        if (name === "place_order") result = await guardedPlaceOrder(ctx, args as { confirmation_id: string });
+        else if (name === "preview_order" && ctx.statedBudget) {
+          const cart = await runTool("view_cart", ctx.user, {});
+          result = cart.ok && Number((cart as { total?: number }).total) > ctx.statedBudget
+            ? { ok: false, error: { code: "OVER_STATED_BUDGET", message: `Not previewed: the cart is ₹${(cart as { total?: number }).total} but the user asked for under ₹${ctx.statedBudget}. Reduce the quantity or pick cheaper dishes, or ask the user if they want to go over.` } }
+            : await runTool(name, ctx.user, args);
+        } else result = await runTool(name as ToolName, ctx.user, args);
         trace.push({ name, input: args, ok: result.ok, error_code: result.ok ? undefined : result.error.code, ms: Date.now() - t0 });
         return result;
       },
@@ -246,6 +274,7 @@ WHEN TO ASK INSTEAD OF ACT
 - Otherwise act: pick the best safe match and show the preview. Don't ask about things you can infer or that the profile already answers.
 
 EDITS
+- Quantity is 1 unless the user says otherwise. Never add extra portions on your own.
 - "make it two" -> add_to_cart with mode "set", quantity 2 on the dish being discussed. "remove X" -> mode "set", quantity 0. "swap X for something less spicy" -> remove X, then add a lower-spice safe dish. Show the new preview after edits.
 
 SAFETY (enforced by Twiggy's servers too)

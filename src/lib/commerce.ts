@@ -461,11 +461,17 @@ export async function livePreview(user: User, createdBefore: Date) {
   const hash = cartHash(rows, dishes.map((d) => d.price));
   const [c] = await db.query<{ id: string; total: number; high_value: boolean }>(
     `SELECT id, total, high_value FROM confirmations
-      WHERE user_id=$1 AND cart_hash=$2 AND used_at IS NULL AND expires_at > now() AND created_at < $3
+      WHERE user_id=$1 AND cart_hash=$2 AND used_at IS NULL AND expires_at > now() AND created_at < $3 AND shown_at IS NOT NULL AND shown_at < $3
       ORDER BY created_at DESC LIMIT 1`,
     [user.id, hash, createdBefore],
   );
   return c ?? null;
+}
+
+/** Genie calls this once a turn's reply has been delivered: previews from that turn are now "seen". */
+export async function markPreviewsShown(user: User, since: Date) {
+  const db = await getDb();
+  await db.query(`UPDATE confirmations SET shown_at = now() WHERE user_id=$1 AND shown_at IS NULL AND used_at IS NULL AND created_at >= $2`, [user.id, since]);
 }
 
 export interface PlaceOrderInput {

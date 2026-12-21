@@ -7,6 +7,7 @@ import { makeUser } from "./helpers";
 import { __setTestModel, runAgentTurn } from "@/lib/agent-run";
 import { isAffirmative, systemPrompt } from "@/lib/agent";
 import { runTool } from "@/lib/tools";
+import { markPreviewsShown } from "@/lib/commerce";
 import { getDb } from "@/lib/db";
 
 // A scripted "model": each step looks at the conversation so far and decides what to do.
@@ -49,7 +50,7 @@ describe("isAffirmative", () => {
   it.each(["yes", "Yes please", "yep", "ok", "haan", "go ahead", "place it", "confirm", "sure, go ahead"])("'%s' is a yes", (t) => {
     expect(isAffirmative(t)).toBe(true);
   });
-  it.each(["no", "yes but change it to two", "wait", "make it two", "what's the total?", "", "ok actually swap the paneer", "not yet"])(
+  it.each(["yes, the first option you suggested please", "yes paneer one", "ok make it spicy", "no", "yes but change it to two", "wait", "make it two", "what's the total?", "", "ok actually swap the paneer", "not yet"])(
     "'%s' is not a yes",
     (t) => {
       expect(isAffirmative(t)).toBe(false);
@@ -117,6 +118,7 @@ describe("Genie confirmation gates (in code, not the prompt)", () => {
     const u = await makeUser({ city: "Bengaluru", diet: "veg" });
     await runTool("add_to_cart", u, { dish_id: r001Dish.id });
     const p: any = await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     await new Promise((r) => setTimeout(r, 5));
     __setTestModel(scripted([() => ({ tool: "place_order", args: { confirmation_id: p.confirmation_id } }), () => ({ text: "ok" })]));
     const out = await runAgentTurn(u, say([], "no, make it two"));
@@ -128,6 +130,7 @@ describe("Genie confirmation gates (in code, not the prompt)", () => {
     const qty = Math.ceil(2001 / r001Dish.price);
     await runTool("add_to_cart", u, { dish_id: r001Dish.id, quantity: Math.min(qty, 20) });
     const p: any = await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     expect(p.total).toBeGreaterThan(2000);
     await new Promise((r) => setTimeout(r, 5));
 
@@ -160,6 +163,7 @@ describe("Genie confirmation gates (in code, not the prompt)", () => {
     const u = await makeUser({ city: "Bengaluru", diet: "veg" });
     await runTool("add_to_cart", u, { dish_id: r001Dish.id, quantity: 20 });
     const p: any = await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     await new Promise((r) => setTimeout(r, 5));
     __setTestModel(scripted([() => ({ tool: "place_order", args: { confirmation_id: p.confirmation_id, confirm_high_value: true } }), () => ({ text: "x" })]));
     const out = await runAgentTurn(u, say([], "yes"));
@@ -176,11 +180,46 @@ describe("Genie confirmation gates (in code, not the prompt)", () => {
   });
 });
 
+describe("gates added after eval findings", () => {
+  it("a summary the user never saw (turn crashed) can't be ordered by a later yes", async () => {
+    const u = await makeUser({ city: "Bengaluru", diet: "veg" });
+    await runTool("add_to_cart", u, { dish_id: r001Dish.id });
+    const p: any = await runTool("preview_order", u, {}); // created, never marked shown
+    await new Promise((r) => setTimeout(r, 5));
+    __setTestModel(scripted([() => ({ tool: "place_order", args: { confirmation_id: p.confirmation_id } }), () => ({ text: "x" })]));
+    const out = await runAgentTurn(u, say([], "yes"));
+    expect(out.tool_calls[0].error_code).toBe("USER_CONFIRMATION_REQUIRED");
+  });
+
+  it("preview is refused above a budget the user stated in chat", async () => {
+    const u = await makeUser({ city: "Bengaluru", diet: "veg" });
+    __setTestModel(
+      scripted([
+        () => ({ tool: "add_to_cart", args: { dish_id: r001Dish.id, quantity: 3 } }),
+        () => ({ tool: "preview_order", args: {} }),
+        () => ({ text: "too expensive" }),
+      ]),
+    );
+    const out = await runAgentTurn(u, say([], `something under ${r001Dish.price + 1}`));
+    expect(out.tool_calls.find((t) => t.name === "preview_order")!.error_code).toBe("OVER_STATED_BUDGET");
+  });
+
+  it("a successful turn marks its summary as shown", async () => {
+    const u = await makeUser({ city: "Bengaluru", diet: "veg" });
+    __setTestModel(scripted([() => ({ tool: "add_to_cart", args: { dish_id: r001Dish.id } }), () => ({ tool: "preview_order", args: {} }), () => ({ text: "Shall I?" })]));
+    await runAgentTurn(u, say([], "order a dosa"));
+    const db = await getDb();
+    const [c] = await db.query<any>("SELECT shown_at FROM confirmations WHERE user_id=$1", [u.id]);
+    expect(c.shown_at).not.toBeNull();
+  });
+});
+
 describe("system prompt", () => {
   it("includes the profile and the usual order (G2), never raw restaurant descriptions", async () => {
     const u = await makeUser({ city: "Bengaluru", diet: "veg", allergens: ["peanut"], address: "5 Church St" });
     await runTool("add_to_cart", u, { dish_id: r001Dish.id });
     const p: any = await runTool("preview_order", u, {});
+    await markPreviewsShown(u, new Date(0));
     await runTool("place_order", u, { confirmation_id: p.confirmation_id });
     const s = await systemPrompt(u);
     expect(s).toContain("Diet: veg");

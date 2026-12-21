@@ -3,7 +3,8 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { User } from "./auth";
-import { buildTools, estimateCostUSD, modelId, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "./agent";
+import { buildTools, estimateCostUSD, modelId, statedBudget, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "./agent";
+import { markPreviewsShown } from "./commerce";
 
 export const MAX_STEPS = 10;
 
@@ -113,6 +114,12 @@ export function withFallback(models: LanguageModelV4[]): LanguageModel {
   return model as unknown as LanguageModel;
 }
 
+export function userTexts(messages: ModelMessage[]): string[] {
+  return messages
+    .filter((m) => m.role === "user")
+    .map((m) => (typeof m.content === "string" ? m.content : m.content.map((p) => (p.type === "text" ? p.text : "")).join(" ")));
+}
+
 export function lastUserText(messages: ModelMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
@@ -134,12 +141,13 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
     model: getModel(),
     system: (await systemPrompt(user)) + (policy.note ? `\n\nTHIS TURN: ${policy.note}` : ""),
     messages,
-    tools: buildTools({ user, lastUserText: last, requestStartedAt: started }, trace),
+    tools: buildTools({ user, lastUserText: last, requestStartedAt: started, statedBudget: statedBudget(userTexts(messages)) }, trace),
     ...(policy.activeTools ? { activeTools: policy.activeTools as never } : {}),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
     maxRetries: 0, // withFallback moves to the next model instead of retrying an overloaded one
   });
+  await markPreviewsShown(user, started); // the reply is going back to the user now
   const usage = { inputTokens: result.totalUsage.inputTokens ?? 0, outputTokens: result.totalUsage.outputTokens ?? 0 };
   return {
     text: result.text,
