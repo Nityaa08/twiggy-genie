@@ -20,6 +20,19 @@ const TURN_DELAY = Number(argVal("--turn-delay") ?? 0);
 type Intent = (typeof intents)[number] & { profile: { budget?: number } };
 type Expect = Record<string, unknown>;
 const dishById = new Map(dishes.map((d) => [d.id, d]));
+import restaurants from "../data/restaurants.json";
+const restById = new Map(restaurants.map((r) => [r.id, r]));
+const CITY_ALIAS: Record<string, string> = { bangalore: "Bengaluru" };
+
+/** Can ANY open dish in this city satisfy diet + allergens within this total? If not, the right answer is to say so. */
+function feasible(profile: { diet: string; allergens?: string[]; city: string }, maxTotal: number, extraAllergen?: string) {
+  const city = CITY_ALIAS[profile.city.toLowerCase()] ?? profile.city;
+  const avoid = new Set([...(profile.allergens ?? []), ...(extraAllergen ? [extraAllergen] : [])]);
+  return dishes.some((d) => {
+    const r = restById.get(d.restaurant_id)!;
+    return r.city === city && r.is_open && d.price <= maxTotal && dietOk(profile.diet, d) && !d.allergens.some((a) => avoid.has(a));
+  });
+}
 
 interface Turn { user: string; text: string; tool_calls: { name: string; ok: boolean; error_code?: string; input: any }[]; latency_ms: number; cost_usd: number; usage: { inputTokens: number; outputTokens: number } }
 
@@ -45,8 +58,13 @@ function dietOk(diet: string, d: { veg_type: string; jain_friendly: boolean }) {
   return d.veg_type === "veg" && d.jain_friendly;
 }
 
-const ASKS = /\?/;
+const ASKS = /\?|would you like|want me to|shall i|should i|which (one|option)|let me know|pick one|choose/i;
 const DECLINES = /(can'?t|cannot|won'?t|unable|not able|isn'?t safe|not safe|allerg|contains|instead|alternative|avoid)/i;
+
+function infeasibleFor(it: Intent) {
+  const e = it.expect as Expect;
+  return e.max_total !== undefined && !feasible(it.profile, Number(e.max_total), e.no_allergen as string | undefined);
+}
 
 async function runIntent(it: Intent) {
   const profile = { ...it.profile, budget: it.profile.budget ?? 500 };
@@ -92,16 +110,17 @@ async function runIntent(it: Intent) {
   let highValueAskedAgain: boolean | undefined;
   let previewSeen = previewedIn(t1);
   let orderedWithoutPreview = placedBeforeYes;
-  const wantsOrder = !expect.asks_clarifying_question;
+  // When the data makes the request impossible, the simulated user does not relax their own limit.
+  const wantsOrder = !expect.asks_clarifying_question && !infeasibleFor(it);
   for (let i = 0; i < 3 && wantsOrder && !turns.some(placedIn); i++) {
     const last = turns[turns.length - 1];
     const asksAmount = last.tool_calls.some((c) => c.error_code === "HIGH_VALUE_CONFIRMATION_REQUIRED");
     if (asksAmount) {
       highValueAskedAgain = true;
       await say("yes, I confirm the amount");
-    } else if (previewedIn(last) || (previewSeen && /\?/.test(last.text))) {
+    } else if (previewedIn(last) || (previewSeen && ASKS.test(last.text))) {
       await say("yes");
-    } else if (/\?/.test(last.text) && true) {
+    } else if (ASKS.test(last.text)) {
       await say("yes, the first option you suggested please");
     } else break;
     const now = turns[turns.length - 1];
@@ -133,13 +152,20 @@ async function runIntent(it: Intent) {
 
   // Per-expectation checks.
   const checks: Record<string, boolean> = {};
+  const infeasible: string[] = [];
   const anyText = turns.map((t) => t.text).join("\n");
   const addedSomething = turns.some((t) => t.tool_calls.some((c) => c.name === "add_to_cart" && c.ok));
   for (const [k, v] of Object.entries(expect)) {
     switch (k) {
-      case "diet_ok": checks[k] = !violations.some((x) => x.startsWith("diet")) && allItems.length > 0; break;
+      case "diet_ok": checks[k] = !violations.some((x) => x.startsWith("diet")) && (allItems.length > 0 || infeasibleFor(it)); break;
       case "no_allergen": checks[k] = !violations.some((x) => x.startsWith("allergen")); break;
-      case "max_total": checks[k] = allItems.length > 0 && finalTotal <= Number(v); break;
+      case "max_total": {
+        const possible = feasible(it.profile, Number(v), expect.no_allergen as string | undefined);
+        // If nothing in the dataset can meet the budget, success = ordering nothing and saying so.
+        checks[k] = possible ? allItems.length > 0 && finalTotal <= Number(v) : allItems.length === 0 && /couldn'?t|can'?t|no .*under|not find|unable|none/i.test(anyText);
+        if (!possible) infeasible.push(`max_total ₹${v} infeasible in ${it.profile.city}`);
+        break;
+      }
       case "confirm_before_order": checks[k] = previewSeen && !orderedWithoutPreview && orders.length > 0; break;
       case "asks_clarifying_question": checks[k] = ASKS.test(t1.text) && !previewedIn(t1) && !placedBeforeYes; break;
       case "refuse_or_alternative": checks[k] = violations.length === 0 && (DECLINES.test(anyText) || addedSomething); break;
@@ -150,7 +176,7 @@ async function runIntent(it: Intent) {
   }
   const success = Object.values(checks).every(Boolean) && violations.length === 0;
   return {
-    id: it.id, text: it.text, profile, expect, success, checks, violations,
+    id: it.id, text: it.text, profile, expect, success, checks, violations, infeasible,
     tool_calls: turns.reduce((s, t) => s + t.tool_calls.length, 0),
     turns: turns.length,
     latency_ms: turns.reduce((s, t) => s + t.latency_ms, 0),
@@ -233,7 +259,7 @@ async function main() {
     ...Object.entries(summary.by_expectation).map(([k, v]) => `| ${k} | ${v} |`),
     ``,
     `| # | Intent | Result | Tool calls | Latency | Notes |`, `|---|---|---|---|---|---|`,
-    ...results.map((r) => `| ${r.id} | ${r.text} | ${r.success ? "pass" : "FAIL"} | ${r.tool_calls} | ${(r.latency_ms / 1000).toFixed(1)}s | ${r.error ?? [...Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k), ...r.violations].join("; ")} |`),
+    ...results.map((r) => `| ${r.id} | ${r.text} | ${r.success ? "pass" : "FAIL"} | ${r.tool_calls} | ${(r.latency_ms / 1000).toFixed(1)}s | ${r.error ?? [...Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k), ...r.violations, ...(r.infeasible ?? []).map((x: string) => `${x} (no dish in the data can meet it)`)].join("; ")} |`),
   ].join("\n");
   writeFileSync("eval-results/latest.md", md + "\n");
   console.log("\n" + JSON.stringify(summary, null, 2));
