@@ -71,6 +71,8 @@ sequenceDiagram
 | `dishes` | id (D0001…), restaurant_id, veg_type, jain_friendly, spice_level, allergens[], price, prep_minutes | 3,000 rows. |
 | `cart_items` | (user_id, dish_id), qty | One cart per user, one restaurant per cart (enforced in code). |
 | `confirmations` | id, user_id, cart_hash, items, total, high_value, high_value_ack_at, expires_at, used_at, order_id | The promise behind `preview_order`. Single use. |
+| `group_orders` | code (random 12 chars, the link's key), host_user_id, restaurant_id, status (open, pulled), expires_at | Bonus. One restaurant per group, 6-hour links. |
+| `group_items` | (code, member, dish_id), qty, member_allergens[] | Each friend's own lines. |
 | `orders` | id (TWG-…), user_id, restaurant_id, confirmation_id (unique), items, total, address, eta_minutes, prep_minutes, status, placed_at | `confirmation_id UNIQUE` is a second lock against double orders. |
 
 Every query that touches carts, confirmations or orders filters by `user_id` from the verified token,
@@ -108,6 +110,12 @@ instructions (pattern list in `safety.ts`) are removed before any model sees the
 flagged with `description_notice`. Independently of that filter, the dangerous outcomes are impossible
 by construction: there's no tool that changes the delivery address, ordering needs a confirmation id,
 and open/closed comes from data, not from text.
+
+**Group orders never bypass checkout.** A share link can only add dishes to a list, never order. Each
+dish is checked against the host's diet and allergies (the order goes to the host) plus the friend's own.
+The host brings the list into their cart through `add_to_cart`, so every check runs again, and then the
+usual preview, confirmation id and place flow applies. The link is an unguessable 12-character code that
+expires after 6 hours and locks once the host checks out.
 
 **Order lifecycle without a worker.** Status is a pure function of `placed_at`, prep time and ETA
 (`computeStatus`), sped up by `SIM_SPEED`. That works on serverless with no cron or queue, and it's

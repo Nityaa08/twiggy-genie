@@ -84,6 +84,27 @@ CREATE INDEX IF NOT EXISTS confirmations_user_idx ON confirmations(user_id);
 -- Set when the turn that created a preview actually reached the user (Genie only).
 ALTER TABLE confirmations ADD COLUMN IF NOT EXISTS shown_at TIMESTAMPTZ;
 
+-- Group orders (bonus): friends add dishes from a shared link, then the host pulls them into their cart.
+CREATE TABLE IF NOT EXISTS group_orders (
+  code          TEXT PRIMARY KEY,
+  host_user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+  status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','pulled')),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_orders_host_idx ON group_orders(host_user_id);
+
+CREATE TABLE IF NOT EXISTS group_items (
+  code             TEXT NOT NULL REFERENCES group_orders(code) ON DELETE CASCADE,
+  member           TEXT NOT NULL,
+  dish_id          TEXT NOT NULL REFERENCES dishes(id),
+  qty              INTEGER NOT NULL CHECK (qty > 0),
+  member_allergens TEXT[] NOT NULL DEFAULT '{}',
+  added_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (code, member, dish_id)
+);
+
 CREATE TABLE IF NOT EXISTS orders (
   id               TEXT PRIMARY KEY,
   user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

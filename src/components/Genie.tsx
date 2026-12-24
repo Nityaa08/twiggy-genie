@@ -226,6 +226,7 @@ export default function Genie({ user: initialUser }: { user: User }) {
 
         <aside className={`side ${sheetOpen ? "open" : ""}`}>
           <Ticket cart={cart} flash={flash} />
+          <GroupPanel cart={cart} onCartChanged={refreshCart} />
           {track && <Tracker t={track} />}
           <button className="sheet-toggle" onClick={() => setSheetOpen((v) => !v)} aria-expanded={sheetOpen}>
             <span>{sheetOpen ? "Hide order" : "Your order"}</span>
@@ -320,6 +321,68 @@ function Ticket({ cart, flash }: { cart: Cart | null; flash: number }) {
           {cart.warnings.map((w) => <div key={w} className="warn">! {w}</div>)}
         </div>
       )}
+    </div>
+  );
+}
+
+// Bonus: group orders. The host shares a link; friends add dishes; the host brings them into
+// the cart, then previews and confirms as usual (Genie or the buttons).
+function GroupPanel({ cart, onCartChanged }: { cart: Cart | null; onCartChanged: () => void }) {
+  const [group, setGroup] = useState<{ code: string; lines: { member: string }[]; total: number; restaurant: { name: string } } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await fetch("/api/groups", { cache: "no-store" });
+    if (r.ok) setGroup((await r.json()).group);
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 8000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const link = group && typeof window !== "undefined" ? `${window.location.origin}/g/${group.code}` : "";
+
+  async function start() {
+    setMsg(null);
+    const r = await fetch("/api/groups", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    if (r.ok) load();
+    else setMsg(j?.error?.message ?? "Couldn't start a group order.");
+  }
+  async function pull() {
+    if (!group) return;
+    const r = await fetch(`/api/groups/${group.code}/pull`, { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) return setMsg(j?.error?.message ?? "Couldn't bring the items in.");
+    setMsg(`Added items from ${j.members.join(", ")}.${j.skipped.length ? ` Skipped: ${j.skipped.join("; ")}` : ""} Ask Genie to show the summary, then confirm.`);
+    setGroup(null);
+    onCartChanged();
+  }
+
+  if (!group) {
+    if (!cart?.restaurant) return null;
+    return (
+      <div className="grouppanel">
+        <h3>Ordering with friends?</h3>
+        <p>Share a link. Friends add their own dishes from {cart.restaurant.name}, and you place one order.</p>
+        <button className="btn ghost" onClick={start}>Start a group order</button>
+        {msg && <p className="err">{msg}</p>}
+      </div>
+    );
+  }
+  const members = [...new Set(group.lines.map((l) => l.member))];
+  return (
+    <div className="grouppanel">
+      <h3>Group order · {group.restaurant.name}</h3>
+      <p>{members.length ? `${members.join(", ")} added dishes · ₹${group.total}` : "Share the link. Nobody has added anything yet."}</p>
+      <div className="link">
+        <input readOnly value={link} aria-label="Group order link" onFocus={(e) => e.currentTarget.select()} />
+        <button className="btn ghost" onClick={async () => { try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch {} }}>{copied ? "Copied" : "Copy"}</button>
+      </div>
+      <button className="btn go" disabled={!members.length} onClick={pull}>Bring friends&apos; items into cart</button>
+      {msg && <p style={{ marginTop: 8 }}>{msg}</p>}
     </div>
   );
 }

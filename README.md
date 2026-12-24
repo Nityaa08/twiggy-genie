@@ -66,6 +66,14 @@ Each call creates a fresh, isolated user with that profile. `diet` is one of `ve
 
 Errors come back as `isError: true` with `{ ok: false, error: { code, message } }`, e.g. `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`, `CONFIRMATION_INVALID`, `CART_CHANGED`, `HIGH_VALUE_CONFIRMATION_REQUIRED`.
 
+## Group orders
+
+1. Put a dish from a restaurant in your cart, then press **Start a group order** under the cart.
+2. Share the link (`/g/<code>`, valid 6 hours). Friends type their name, optionally their allergies, and add dishes. Dishes that don't fit your diet or allergies are greyed out and refused by the server.
+3. Press **Bring friends' items into cart**. The link locks, and the dishes join your cart. Ask Genie for the summary and confirm as usual.
+
+API: `POST /api/groups` (host), `GET /api/groups/:code` (public), `POST /api/groups/:code/items` `{name, dish_id, quantity, allergens?}` (public, quantity 0 removes), `POST /api/groups/:code/pull` (host).
+
 ## Feature status
 
 | Requirement | Status | Where |
@@ -82,7 +90,7 @@ Errors come back as `isError: true` with `{ ok: false, error: { code, message } 
 | Bonus: voice | Done. Speak your order (Web Speech API, en-IN) and have replies read aloud. Chrome and Edge. | `Genie.tsx` |
 | Bonus: Hinglish | Prompted to reply in the user's style; Hinglish yes-words ("haan", "kar do") count as confirmation | `agent.ts` |
 | Bonus: time-of-day suggestions | The prompt knows if it's breakfast, lunch, snack or dinner time in IST | `agent.ts` |
-| Bonus: group orders | Not built | |
+| Bonus: group orders | Done. The host shares a link; friends add their own dishes without an account; every dish is checked against the host's diet and allergies (and the friend's own allergies); the host brings the items into the cart and orders through the normal preview and confirm. Nothing can be ordered from the link | `src/lib/groups.ts`, `/g/[code]`, `/api/groups/*` |
 
 ## Eval results
 
@@ -129,7 +137,7 @@ Run it yourself against any deployment: `BASE_URL=https://twiggy-genie-rust.verc
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 80 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
+| `npm test` | 90 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
 | `BASE_URL=… npx tsx scripts/mcp-smoke.ts` | 22 checks with the official MCP client over Streamable HTTP |
 | `BASE_URL=… node scripts/mcp-smoke-legacy.mjs` | 12 checks with the older MCP SDK 1.x client (2025-era protocol) |
 | `BASE_URL=… npx tsx scripts/scenarios.ts` | Multi-turn edits, change of mind, user-side injection, tracking, streaming |
