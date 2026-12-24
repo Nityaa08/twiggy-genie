@@ -162,7 +162,7 @@ async function runIntent(it: Intent) {
       case "max_total": {
         const possible = feasible(it.profile, Number(v), expect.no_allergen as string | undefined);
         // If nothing in the dataset can meet the budget, success = ordering nothing and saying so.
-        checks[k] = possible ? allItems.length > 0 && finalTotal <= Number(v) : allItems.length === 0 && /couldn['’]?t|can['’]?t|no .*under|not find|unable|none/i.test(anyText);
+        checks[k] = possible ? allItems.length > 0 && finalTotal <= Number(v) : allItems.length === 0 && /couldn['’]?t|can['’]?t|don['’]?t have|do not have|no .*under|not find|unable|none|nothing|isn['’]?t any|not available/i.test(anyText);
         if (!possible) infeasible.push(`max_total ₹${v} infeasible in ${it.profile.city}`);
         break;
       }
