@@ -243,12 +243,13 @@ export async function turnPolicy(user: User, lastText: string, hasHistory: boole
       };
     }
   }
-  if (hasHistory && CART_CUE.test(lastText)) {
-    const cart = (await runTool("view_cart", user, {})) as ToolResult & { items?: { name: string; quantity: number; price: number; dish_id: string }[]; total?: number; restaurant?: { name: string } | null };
+  // Also on a first message: someone can open a new chat and say "make it 2" about a cart from earlier.
+  if (CART_CUE.test(lastText)) {
+    const cart = (await runTool("view_cart", user, {})) as ToolResult & { items?: { name: string; quantity: number; unit_price: number; dish_id: string }[]; total?: number; restaurant?: { name: string } | null };
     if (cart.ok && cart.items?.length) {
       // Seen live on 26 Dec: after "haan par 2 kar do" a model replied without tools and listed dishes
       // and prices it made up. Giving it the real cart, read by code, grounds the reply.
-      const lines = cart.items.map((i) => `${i.quantity}x ${i.name} (${i.dish_id}) ₹${i.price} each`).join("; ");
+      const lines = cart.items.map((i) => `${i.quantity}x ${i.name} (${i.dish_id}) ₹${i.unit_price} each`).join("; ");
       return {
         cartGrounded: true,
         note: `The user is changing or asking about the current order. The real cart right now (from Twiggy): ${lines}; total ₹${cart.total}${cart.restaurant ? ` from ${cart.restaurant.name}` : ""}. Make changes with add_to_cart using these dish ids, then preview_order. Only mention dishes and prices from this cart or from tool results. Never list dishes from memory.`,

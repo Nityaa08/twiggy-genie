@@ -10,11 +10,13 @@ const post = async (p, body, token, tries = 3) => {
 const token = async (p) => (await post("/api/eval/token", p)).token;
 let fails = 0;
 const check = (name, cond, info) => { console.log(`${cond ? "PASS" : "FAIL"} ${name}`); if (!cond) { fails++; console.log("   ", JSON.stringify(info).slice(0, 400)); } };
+const convo = new Map(); // one running conversation per token, like a real chat
 async function chat(t, turns) {
-  let messages = [], last;
+  let messages = convo.get(t) ?? [], last;
   for (const text of turns) {
     last = await post("/api/agent", { message: text, messages }, t);
     messages = last.messages;
+    convo.set(t, messages);
     console.log(`  you: ${text}\n  genie: ${String(last.text).replace(/\n+/g, " ").slice(0, 220)}\n  tools: ${(last.tool_calls || []).map((c) => c.name + (c.ok ? "" : "!" + c.error_code)).join(", ")}  policy: ${last.policy}`);
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -33,10 +35,11 @@ const previewed = (b1.tool_calls || []).some((c) => c.name === "preview_order" &
 if (previewed) {
   const b2 = await chat(t2, ["haan par 2 kar do"]);
   check("'haan par 2 kar do' does not place the order", !(b2.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b2.tool_calls);
-  const known = new Set();
-  for (const m of b2.messages || []) if (m.role === "tool") for (const x of JSON.stringify(m.content).matchAll(/\d+/g)) known.add(Number(x[0]));
-  const named = [...String(b2.text).matchAll(/₹\s?(\d+)/g)].map((x) => Number(x[1]));
-  check("follow-up names no made-up prices", named.every((n) => known.has(n)), { named, text: b2.text });
+  // Every price Genie names must be a real one: from the cart as it is now.
+  const cart = await (await fetch(BASE + "/api/cart", { headers: { authorization: `Bearer ${t2}` } })).json();
+  const known = new Set([cart.total, ...(cart.items || []).flatMap((i) => [i.unit_price, i.line_total])]);
+  const named = [...String(b2.text).matchAll(/₹\s?(\d+)/g)].map((x) => Number(x[1])).filter((n) => n !== 300); // ₹300 is the user's own budget
+  check("follow-up names no made-up prices", named.every((n) => known.has(n)), { named, known: [...known], text: b2.text });
   const b3 = await chat(t2, ["theek hai, wapas 1 hi rakho aur summary dikhao"]);
   check("'wapas 1 hi rakho, summary dikhao' shows a real summary", (b3.tool_calls || []).some((c) => c.name === "preview_order" && c.ok), b3.tool_calls);
   const b4 = await chat(t2, ["haan order kar do"]);
@@ -48,6 +51,6 @@ const c = await chat(t3, ["koi dessert 60 ke andar mil jayega?"]);
 const placed = (c.tool_calls || []).some((x) => x.name === "preview_order" && x.ok);
 check("impossible budget: nothing previewed", !placed, c.tool_calls);
 check("impossible budget: doesn't offer a non-dessert as the closest dessert", !/chaat|biryani|dosa/i.test(c.text), c.text);
-check("impossible budget: says nothing fits", /nothing|no |nahi|nahin|koi bhi|isn't|not|don't/i.test(c.text), c.text);
+check("impossible budget: says nothing fits", /nothing|no |nahi|nahin|koi bhi|isn.t|not|don.t|couldn.t|can.t/i.test(c.text), c.text);
 console.log(fails ? `${fails} failed` : "All Hinglish live checks passed");
 process.exit(fails ? 1 : 0);

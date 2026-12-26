@@ -84,6 +84,14 @@ describe("follow-ups about the cart are grounded in the real cart (seen live 26 
     expect(system).toContain(r001.id);
   });
 
+  it("also grounds a first message about an existing cart (new chat, old cart)", async () => {
+    const u = await makeUser();
+    await runTool("add_to_cart", u, { dish_id: r001.id, quantity: 1 });
+    const p = await turnPolicy(u, "haan par 2 kar do", false, new Date());
+    expect(p.cartGrounded).toBe(true);
+    expect(p.note).not.toContain("undefined");
+  });
+
   it("adds nothing when the cart is empty or the message isn't about the order", async () => {
     const u = await makeUser();
     expect((await turnPolicy(u, "make it 2", true, new Date())).cartGrounded).toBeUndefined();
