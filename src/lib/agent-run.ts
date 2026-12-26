@@ -230,5 +230,7 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
     cost_usd: estimateCostUSD(usage),
     latency_ms: Date.now() - started.getTime(),
     model: modelId(),
+    // Which ask-vs-act rule the code applied to this turn, for evals and debugging.
+    policy: policy.cartGrounded ? "cart_grounded" : policy.activeTools?.length === 0 ? "ask_first" : policy.activeTools ? "place_only" : null,
   };
 }

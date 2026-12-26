@@ -15,7 +15,7 @@ async function chat(t, turns) {
   for (const text of turns) {
     last = await post("/api/agent", { message: text, messages }, t);
     messages = last.messages;
-    console.log(`  you: ${text}\n  genie: ${String(last.text).replace(/\n+/g, " ").slice(0, 220)}\n  tools: ${(last.tool_calls || []).map((c) => c.name + (c.ok ? "" : "!" + c.error_code)).join(", ")}`);
+    console.log(`  you: ${text}\n  genie: ${String(last.text).replace(/\n+/g, " ").slice(0, 220)}\n  tools: ${(last.tool_calls || []).map((c) => c.name + (c.ok ? "" : "!" + c.error_code)).join(", ")}  policy: ${last.policy}`);
     await new Promise((r) => setTimeout(r, 1500));
   }
   return last;
