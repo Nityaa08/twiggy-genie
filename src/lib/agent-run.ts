@@ -83,24 +83,66 @@ export function __resetCooldowns() {
   cooldownUntil.clear();
 }
 
+/** How long one model gets to answer one step before we move on to the next model. */
+export const MODEL_CALL_TIMEOUT_MS = Number(process.env.MODEL_CALL_TIMEOUT_MS ?? 25_000);
+/** A whole Genie turn stops here, safely under Vercel's 120 s function limit, and returns MODEL_BUSY. */
+export const TURN_DEADLINE_MS = 95_000;
+
+class ModelTimeout extends Error {
+  constructor(id: string) {
+    super(`model ${id} timed out after ${MODEL_CALL_TIMEOUT_MS} ms; try again`);
+    this.name = "ModelTimeout";
+  }
+}
+
+/** Runs one model call with its own time limit, still honouring the caller's abort signal. */
+async function withTimeout<T>(
+  m: LanguageModelV4,
+  outer: AbortSignal | undefined,
+  call: (signal: AbortSignal) => PromiseLike<T>,
+): Promise<T> {
+  if (outer?.aborted) throw outer.reason ?? new Error("aborted");
+  const ctrl = new AbortController();
+  const onOuter = () => ctrl.abort(outer?.reason);
+  outer?.addEventListener("abort", onOuter, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new ModelTimeout(m.modelId);
+      ctrl.abort(e);
+      reject(e);
+    }, MODEL_CALL_TIMEOUT_MS);
+  });
+  try {
+    // For streams this limit covers getting the stream started, not reading all of it.
+    return await Promise.race([Promise.resolve(call(ctrl.signal)), timedOut]);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener("abort", onOuter);
+  }
+}
+
 export function withFallback(models: LanguageModelV4[]): LanguageModel {
   const [first] = models;
-  const tryEach = async <T>(fn: (m: LanguageModelV4) => PromiseLike<T>): Promise<T> => {
+  const tryEach = async <T>(outer: AbortSignal | undefined, fn: (m: LanguageModelV4, signal: AbortSignal) => PromiseLike<T>): Promise<T> => {
     let last: unknown;
     const now = Date.now();
     const ready = models.filter((m) => (cooldownUntil.get(m.modelId) ?? 0) <= now);
     const order = ready.length ? [...ready, ...models.filter((m) => !ready.includes(m))] : models;
     for (const m of order) {
+      if (outer?.aborted) break; // the turn's deadline passed: stop instead of trying more models
       try {
-        return await fn(m);
+        return await withTimeout(m, outer, (signal) => fn(m, signal));
       } catch (e) {
         last = e;
-        if (!isTransient(e)) throw e;
+        if (outer?.aborted) break;
+        if (!isTransient(e) && !(e instanceof ModelTimeout)) throw e;
         const quota = /quota|exhausted|billing/i.test(String((e as Error).message));
         cooldownUntil.set(m.modelId, Date.now() + (quota ? 10 * 60_000 : 2 * 60_000));
         console.warn(`[llm] ${m.modelId} failed (${String((e as Error).message).slice(0, 80)}); trying next model`);
       }
     }
+    if (outer?.aborted) throw new Error("model unavailable: the turn ran out of time (overloaded); try again");
     throw last;
   };
   const model: LanguageModelV4 = {
@@ -108,8 +150,8 @@ export function withFallback(models: LanguageModelV4[]): LanguageModel {
     provider: first.provider,
     modelId: first.modelId,
     supportedUrls: first.supportedUrls,
-    doGenerate: (opts) => tryEach((m) => m.doGenerate(opts)),
-    doStream: (opts) => tryEach((m) => m.doStream(opts)),
+    doGenerate: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doGenerate({ ...opts, abortSignal })),
+    doStream: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doStream({ ...opts, abortSignal })),
   };
   return model as unknown as LanguageModel;
 }
@@ -146,6 +188,11 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
     maxRetries: 0, // withFallback moves to the next model instead of retrying an overloaded one
+    abortSignal: AbortSignal.timeout(TURN_DEADLINE_MS),
+  }).catch((e) => {
+    // A turn cut off by its deadline is "busy, try again", not a server error.
+    if ((e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError") throw new Error("model overloaded: the turn ran out of time; try again");
+    throw e;
   });
   await markPreviewsShown(user, started); // the reply is going back to the user now
   const usage = { inputTokens: result.totalUsage.inputTokens ?? 0, outputTokens: result.totalUsage.outputTokens ?? 0 };

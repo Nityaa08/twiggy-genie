@@ -2,7 +2,7 @@ import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from 
 import { requireUser } from "@/lib/auth";
 import { body, json, route } from "@/lib/http";
 import { buildTools, estimateCostUSD, systemPrompt, trimHistory, turnPolicy, type ToolTrace } from "@/lib/agent";
-import { getModel, lastUserText, MAX_STEPS, userTexts } from "@/lib/agent-run";
+import { getModel, lastUserText, MAX_STEPS, TURN_DEADLINE_MS, userTexts } from "@/lib/agent-run";
 import { statedBudget } from "@/lib/agent";
 import { markPreviewsShown } from "@/lib/commerce";
 import { rateLimit } from "@/lib/ratelimit";
@@ -34,6 +34,7 @@ export const POST = route(async (req) => {
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
     maxRetries: 0,
+    abortSignal: AbortSignal.timeout(TURN_DEADLINE_MS),
     onFinish: async ({ totalUsage }) => {
       await markPreviewsShown(user, started).catch(() => {}); // the summary has been streamed to the user
       console.log(
