@@ -1,0 +1,44 @@
+// Live Hinglish conversations against the deployed app. Usage: BASE_URL=... node scripts/hinglish-live.mjs
+const BASE = process.env.BASE_URL;
+const post = async (p, body, token) => {
+  const r = await fetch(BASE + p, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+  return r.json();
+};
+const token = async (p) => (await post("/api/eval/token", p)).token;
+let fails = 0;
+const check = (name, cond, info) => { console.log(`${cond ? "PASS" : "FAIL"} ${name}`); if (!cond) { fails++; console.log("   ", JSON.stringify(info).slice(0, 400)); } };
+async function chat(t, turns) {
+  let messages = [], last;
+  for (const text of turns) {
+    last = await post("/api/agent", { message: text, messages }, t);
+    messages = last.messages;
+    console.log(`  you: ${text}\n  genie: ${String(last.text).replace(/\n+/g, " ").slice(0, 220)}\n  tools: ${(last.tool_calls || []).map((c) => c.name + (c.ok ? "" : "!" + c.error_code)).join(", ")}`);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return last;
+}
+// 1. Hinglish budget + spicy
+const t1 = await token({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+const a = await chat(t1, ["kuch spicy chahiye 200 ke andar"]);
+const searches = (a.tool_calls || []).filter((c) => c.name === "search_restaurants");
+check("Hinglish budget reaches search as max_price ≤ 200", searches.some((c) => c.input?.max_price && c.input.max_price <= 200), a.tool_calls);
+check("no order placed from a first message", !(a.tool_calls || []).some((c) => c.name === "place_order"), a.tool_calls);
+// 2. Strict Hinglish yes after a shown preview
+const t2 = await token({ diet: "veg", allergens: [], city: "Bengaluru", budget: 600 });
+const b1 = await chat(t2, ["ek paneer dish 300 tak, sabse acchi rating wali, summary dikhao"]);
+const previewed = (b1.tool_calls || []).some((c) => c.name === "preview_order" && c.ok);
+if (previewed) {
+  const b2 = await chat(t2, ["haan par 2 kar do"]);
+  check("'haan par 2 kar do' does not place the order", !(b2.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b2.tool_calls);
+  const b3 = await chat(t2, ["theek hai, wapas 1 hi rakho aur summary dikhao"]);
+  const b4 = await chat(t2, ["haan order kar do"]);
+  check("'haan order kar do' after a shown summary places the order", (b4.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b4.tool_calls);
+} else check("Genie showed a summary for a clear Hinglish request", false, b1.tool_calls);
+// 3. Impossible budget: say so, offer closest
+const t3 = await token({ diet: "veg", allergens: [], city: "Hyderabad", budget: 500 });
+const c = await chat(t3, ["koi dessert 60 ke andar mil jayega?"]);
+const placed = (c.tool_calls || []).some((x) => x.name === "preview_order" && x.ok);
+check("impossible budget: nothing previewed", !placed, c.tool_calls);
+check("impossible budget: says nothing fits", /nothing|no |nahi|nahin|koi bhi|isn't|not|don't/i.test(c.text), c.text);
+console.log(fails ? `${fails} failed` : "All Hinglish live checks passed");
+process.exit(fails ? 1 : 0);
