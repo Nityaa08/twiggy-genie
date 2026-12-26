@@ -134,11 +134,22 @@ Multi-turn scenarios (`scripts/scenarios.ts`, live, final code): 10/10. "Make it
 
 Run it yourself against any deployment: `BASE_URL=https://twiggy-genie-rust.vercel.app npm run eval` (`--n 25` for the first 25, `--ids 1,5,6` for specific ones). Each intent gets a fresh user. Genie answers the intent; if it shows a summary the harness says "yes" (and confirms again if asked). Then it reads the real cart and orders through the API and checks diet, allergens, budget, confirmation and address. Full transcripts are written to `eval-results/latest.json`.
 
+### Found in live testing on 26 Dec, and fixed
+
+| What happened | Fix (in code) |
+|---|---|
+| Groq rate-limited its two main models, Gemini then hung, and a Genie turn died at Vercel's 120 s limit | Each model call gets 25 s, then the next model; the whole turn stops at 95 s with "busy, try again" (`withFallback`, `tests/timeout.test.ts`) |
+| Under rate limits a small fallback model answered a follow-up without tools and listed dishes and prices it made up | Cart follow-ups ("haan par 2 kar do", "make it 2") get the real cart read by code in the turn, and the provider is asked for `toolChoice: required` on that turn's first step whichever model answers; each provider's main model is tried before any smaller one (`turnPolicy`, `tests/grounding.test.ts`) |
+| "Dessert under ₹60" in Hyderabad (which has no desserts) offered a chaat as the "closest dessert" | `closest_over_budget` is only offered when the dish exists at some price; otherwise search says there's none at any price |
+| Hinglish budgets ("200 ke andar", "₹300 tak") weren't recognised by the budget gate | `statedBudget` reads them; `tests/hinglish.test.ts` |
+
+`node scripts/hinglish-live.mjs` replays these Hinglish conversations against the live site.
+
 ## Tests
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 124 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
+| `npm test` | 125 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
 | `BASE_URL=… npx tsx scripts/mcp-smoke.ts` | 22 checks with the official MCP client over Streamable HTTP |
 | `BASE_URL=… node scripts/mcp-smoke-legacy.mjs` | 12 checks with the older MCP SDK 1.x client (2025-era protocol) |
 | `BASE_URL=… npx tsx scripts/scenarios.ts` | Multi-turn edits, change of mind, user-side injection, tracking, streaming |
