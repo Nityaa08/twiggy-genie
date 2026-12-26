@@ -94,3 +94,12 @@ describe("nothing fits the budget", () => {
     expect(res.closest_over_budget).toBeUndefined();
   });
 });
+
+describe("no match at any price", () => {
+  it("doesn't offer a different dish as the 'closest' (Hyderabad has no desserts)", async () => {
+    const u = await makeUser({ city: "Hyderabad", diet: "veg", allergens: [] });
+    const res = ok(await runTool("search_restaurants", u, { query: "dessert", max_price: 60 }));
+    expect(res.closest_over_budget).toBeUndefined();
+    expect(res.note).toMatch(/no safe "dessert" in Hyderabad at any price/);
+  });
+});

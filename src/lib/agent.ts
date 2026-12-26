@@ -217,7 +217,12 @@ export async function isVague(text: string): Promise<boolean> {
 export interface TurnPolicy {
   activeTools?: string[];
   note?: string;
+  /** The note carries the real cart, read by code, so the reply rests on it rather than the model's memory. */
+  cartGrounded?: boolean;
 }
+
+// Follow-ups that change or ask about the cart: quantities, swaps, "show the summary", in English or Hinglish.
+const CART_CUE = /\b(\d+|one|two|three|ek|do|teen|make it|summary|dikhao|kar do|kardo|karo|rakho|remove|hatao|add|change|badlo|instead|swap|wapas|more|less|kam|zyada|extra|cart|total|kitna|price)\b/i;
 
 export async function turnPolicy(user: User, lastText: string, hasHistory: boolean, startedAt: Date): Promise<TurnPolicy> {
   if (isAffirmative(lastText)) {
@@ -235,6 +240,18 @@ export async function turnPolicy(user: User, lastText: string, hasHistory: boole
       return {
         activeTools: [],
         note: "The request doesn't say what to order and there's nothing earlier in the chat to refer to. Ask exactly ONE short clarifying question with 2-3 concrete options that fit the user's diet and city. Don't order anything yet.",
+      };
+    }
+  }
+  if (hasHistory && CART_CUE.test(lastText)) {
+    const cart = (await runTool("view_cart", user, {})) as ToolResult & { items?: { name: string; quantity: number; price: number; dish_id: string }[]; total?: number; restaurant?: { name: string } | null };
+    if (cart.ok && cart.items?.length) {
+      // Seen live on 26 Dec: after "haan par 2 kar do" a model replied without tools and listed dishes
+      // and prices it made up. Giving it the real cart, read by code, grounds the reply.
+      const lines = cart.items.map((i) => `${i.quantity}x ${i.name} (${i.dish_id}) ₹${i.price} each`).join("; ");
+      return {
+        cartGrounded: true,
+        note: `The user is changing or asking about the current order. The real cart right now (from Twiggy): ${lines}; total ₹${cart.total}${cart.restaurant ? ` from ${cart.restaurant.name}` : ""}. Make changes with add_to_cart using these dish ids, then preview_order. Only mention dishes and prices from this cart or from tool results. Never list dishes from memory.`,
       };
     }
   }

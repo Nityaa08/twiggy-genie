@@ -153,6 +153,10 @@ export async function searchRestaurants(user: User, input: SearchFilters = {}) {
   // agent can offer it honestly instead of quietly suggesting something far over budget.
   const { max_price: _p, ...noPrice } = input;
   const wider = await searchWithFallback(user, noPrice);
+  if (input.query && wider.query_matched === false) {
+    // Not a price problem: nothing safe matches the dish at any price, so don't offer a different dish as "closest".
+    return { ...out, note: `There's no safe "${input.query}" in ${user.city} at any price, so nothing under ₹${input.max_price} either.` };
+  }
   let best: { dish: DishView; restaurant: string; restaurant_id: string } | null = null;
   for (const r of wider.restaurants) for (const d of r.matching_dishes)
     if (!best || d.price < best.dish.price) best = { dish: d, restaurant: r.name, restaurant_id: r.restaurant_id };

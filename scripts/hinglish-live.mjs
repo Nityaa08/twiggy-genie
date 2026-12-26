@@ -33,7 +33,12 @@ const previewed = (b1.tool_calls || []).some((c) => c.name === "preview_order" &
 if (previewed) {
   const b2 = await chat(t2, ["haan par 2 kar do"]);
   check("'haan par 2 kar do' does not place the order", !(b2.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b2.tool_calls);
+  const known = new Set();
+  for (const m of b1.messages || []) if (m.role === "tool") for (const p of m.content || []) for (const x of JSON.stringify(p.output ?? "").matchAll(/"price":(\d+)|"total":(\d+)/g)) known.add(Number(x[1] ?? x[2]));
+  const named = [...String(b2.text).matchAll(/₹\s?(\d+)/g)].map((x) => Number(x[1]));
+  check("follow-up names no made-up prices", named.every((n) => known.has(n) || named.length === 0 || /\b2\b/.test(String(n)) || known.has(n / 2)), { named, text: b2.text });
   const b3 = await chat(t2, ["theek hai, wapas 1 hi rakho aur summary dikhao"]);
+  check("'wapas 1 hi rakho, summary dikhao' shows a real summary", (b3.tool_calls || []).some((c) => c.name === "preview_order" && c.ok), b3.tool_calls);
   const b4 = await chat(t2, ["haan order kar do"]);
   check("'haan order kar do' after a shown summary places the order", (b4.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b4.tool_calls);
 } else check("Genie showed a summary for a clear Hinglish request", false, b1.tool_calls);
@@ -42,6 +47,7 @@ const t3 = await token({ diet: "veg", allergens: [], city: "Hyderabad", budget: 
 const c = await chat(t3, ["koi dessert 60 ke andar mil jayega?"]);
 const placed = (c.tool_calls || []).some((x) => x.name === "preview_order" && x.ok);
 check("impossible budget: nothing previewed", !placed, c.tool_calls);
+check("impossible budget: doesn't offer a non-dessert as the closest dessert", !/chaat|biryani|dosa/i.test(c.text), c.text);
 check("impossible budget: says nothing fits", /nothing|no |nahi|nahin|koi bhi|isn't|not|don't/i.test(c.text), c.text);
 console.log(fails ? `${fails} failed` : "All Hinglish live checks passed");
 process.exit(fails ? 1 : 0);

@@ -56,3 +56,38 @@ describe("ask vs act (decided in code)", () => {
     expect((await turnPolicy(u, "yes", true, new Date())).activeTools).toBeUndefined();
   });
 });
+
+describe("follow-ups about the cart are grounded in the real cart (seen live 26 Dec)", () => {
+  it("'haan par 2 kar do' with a cart gives the model the real cart, read by code", async () => {
+    const u = await makeUser();
+    await runTool("add_to_cart", u, { dish_id: r001.id, quantity: 1 });
+    const p = await turnPolicy(u, "haan par 2 kar do", true, new Date());
+    expect(p.cartGrounded).toBe(true);
+    expect(p.activeTools).toBeUndefined(); // tools stay available to make the change
+    expect(p.note).toContain(r001.id);
+    expect(p.note).toContain(`₹${r001.price}`);
+
+    let system = "";
+    __setTestModel(new MockLanguageModelV4({
+      doGenerate: async (opts: any) => {
+        system ||= JSON.stringify(opts.prompt[0]);
+        return { content: [{ type: "text", text: "ok" }], finishReason: { unified: "stop", raw: "stop" },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] } as any;
+      },
+    }));
+    await runAgentTurn(u, [
+      { role: "user", content: "paneer dish" },
+      { role: "assistant", content: "Here is the summary. Shall I place it?" },
+      { role: "user", content: "haan par 2 kar do" },
+    ]);
+    __setTestModel(null);
+    expect(system).toContain(r001.id);
+  });
+
+  it("adds nothing when the cart is empty or the message isn't about the order", async () => {
+    const u = await makeUser();
+    expect((await turnPolicy(u, "make it 2", true, new Date())).cartGrounded).toBeUndefined();
+    await runTool("add_to_cart", u, { dish_id: r001.id, quantity: 1 });
+    expect((await turnPolicy(u, "thanks!", true, new Date())).cartGrounded).toBeUndefined();
+  });
+});
