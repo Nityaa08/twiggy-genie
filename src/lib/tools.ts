@@ -65,6 +65,8 @@ export const TOOL_DEFS = {
       note: z.string().optional(),
       query_matched: z.boolean().optional().describe("false when no safe dish matched the query words and other safe options are shown instead"),
       applied_filters: z.record(z.string(), z.number()).optional(),
+      closest_over_budget: z.object({ dish, restaurant: z.string(), restaurant_id: z.string(), price: z.number(), over_by: z.number() }).optional()
+        .describe("Only when nothing safe fits max_price: the cheapest safe option above it. Offer it as over budget, never as fitting"),
     }),
     readOnly: true,
     run: (u: User, a: Parameters<typeof searchRestaurants>[1]) => searchRestaurants(u, a),

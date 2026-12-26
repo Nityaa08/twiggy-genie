@@ -101,7 +101,8 @@ export interface SearchFilters {
 }
 
 const STOPWORDS = new Set(
-  "a an the and or for me my i want some something get order please from with without under below less than in of to food dish dishes meal".split(" "),
+  ("a an the and or for me my i want some something get order please from with without under below less than in of to food dish dishes meal " +
+   "kuch chahiye chaiye ke ka ki andar tak se kam mein me main hai ho do de dena dedo khilao mujhe mera meri koi bhi aur wala wali abhi jaldi rupees rupaye rs").split(" "),
 );
 
 function stem(w: string) {
@@ -123,6 +124,14 @@ const MOOD_WORDS: Record<string, (f: SearchFilters) => void> = {
   mild: (f) => (f.max_spice ??= 2), "non-spicy": (f) => (f.max_spice ??= 2), bland: (f) => (f.max_spice ??= 2),
   light: () => {}, healthy: () => {}, quick: () => {}, fast: () => {}, cheap: () => {}, tasty: () => {}, nice: () => {}, good: () => {},
   lunch: () => {}, dinner: () => {}, breakfast: () => {}, snack: () => {}, vegetarian: () => {}, veg: () => {}, jain: () => {},
+  chatpata: (f) => (f.min_spice ??= 3), mirchi: (f) => (f.min_spice ??= 4), halka: (f) => (f.max_spice ??= 2), "kam-teekha": (f) => (f.max_spice ??= 2),
+  accha: () => {}, acha: () => {}, badhiya: () => {}, tasty_sa: () => {},
+};
+
+// Hinglish words for things the menu names in English.
+const HINGLISH: Record<string, string> = {
+  meetha: "dessert", mithai: "dessert", chawal: "rice", murgh: "chicken", murga: "chicken", anda: "egg", ande: "egg",
+  machli: "fish", machhli: "fish", jhinga: "prawn", sabzi: "curry", roti: "roti", nashta: "breakfast",
 };
 
 /** Splits a free-text query into words to match and filters implied by mood words. */
@@ -130,13 +139,32 @@ export function interpretQuery(query: string, f: SearchFilters): { words: string
   const filters = { ...f };
   const words: string[] = [];
   for (const raw of query.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean)) {
-    if (MOOD_WORDS[raw]) MOOD_WORDS[raw](filters);
-    else if (!STOPWORDS.has(raw)) words.push(stem(raw));
+    const w = HINGLISH[raw] ?? raw;
+    if (MOOD_WORDS[w]) MOOD_WORDS[w](filters);
+    else if (!STOPWORDS.has(w)) words.push(stem(w));
   }
   return { words, filters };
 }
 
 export async function searchRestaurants(user: User, input: SearchFilters = {}) {
+  const out = await searchWithFallback(user, input);
+  if (out.total_matches > 0 || !input.max_price) return out;
+  // Nothing safe fits the price. Say so, and give the single closest option above it so the
+  // agent can offer it honestly instead of quietly suggesting something far over budget.
+  const { max_price: _p, ...noPrice } = input;
+  const wider = await searchWithFallback(user, noPrice);
+  let best: { dish: DishView; restaurant: string; restaurant_id: string } | null = null;
+  for (const r of wider.restaurants) for (const d of r.matching_dishes)
+    if (!best || d.price < best.dish.price) best = { dish: d, restaurant: r.name, restaurant_id: r.restaurant_id };
+  if (!best) return out;
+  return {
+    ...out,
+    closest_over_budget: { ...best, price: best.dish.price, over_by: best.dish.price - input.max_price },
+    note: `Nothing safe for you in ${user.city} is under ₹${input.max_price}. The closest is ${best.dish.name} at ${best.restaurant} for ₹${best.dish.price} (₹${best.dish.price - input.max_price} over).`,
+  };
+}
+
+async function searchWithFallback(user: User, input: SearchFilters) {
   const first = await searchOnce(user, input, true);
   if (first.total_matches > 0 || !first.query_words.length) return strip(first);
   // Nothing matched the dish words (or only unsafe dishes did, e.g. "prawn curry" with a

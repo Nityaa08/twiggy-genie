@@ -29,8 +29,11 @@ async function createDb(): Promise<Db> {
   let db: Db;
   if (url) {
     const { Pool } = await import("pg");
+    // pg treats sslmode=require as verify-full already and warns about it on every cold start.
+    // Spell out the behaviour we rely on so the warning goes away and nothing changes.
+    const conn = url.replace(/([?&])sslmode=(prefer|require|verify-ca)\b/, "$1sslmode=verify-full");
     const pool = new Pool({
-      connectionString: url,
+      connectionString: conn,
       max: 5,
       ssl: url.includes("localhost") ? undefined : { rejectUnauthorized: false },
     });

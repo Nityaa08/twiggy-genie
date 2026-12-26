@@ -88,7 +88,8 @@ API: `POST /api/groups` (host), `GET /api/groups/:code` (public), `POST /api/gro
 | G2 Preference memory | Done. "Your usual from …" from past orders, still filtered for safety | `usualOrder()` in `commerce.ts` |
 | G3 Live tracking in chat | Done. Server-Sent Events | `/api/orders/[id]/events` |
 | Bonus: voice | Done. Speak your order (Web Speech API, en-IN) and have replies read aloud. Chrome and Edge. | `Genie.tsx` |
-| Bonus: Hinglish | Prompted to reply in the user's style; Hinglish yes-words ("haan", "kar do") count as confirmation | `agent.ts` |
+| Bonus: Hinglish | Done. Budgets like "200 ke andar", "₹300 tak", "250 se kam"; yes/no like "haan kar do", "theek hai" (and "haan par…" is not a yes); words like teekha, chatpata, halka, meetha, murgh, chawal map to menu filters. Genie replies in the same style | `src/lib/agent.ts`, `src/lib/commerce.ts`, `tests/hinglish.test.ts` |
+| Budget nobody can meet | Done. When nothing safe fits a stated price, search says so and returns only the single closest option with how much over it is (`closest_over_budget`), so Genie offers it honestly instead of suggesting dishes far above the budget | `searchRestaurants` in `src/lib/commerce.ts` |
 | Bonus: time-of-day suggestions | The prompt knows if it's breakfast, lunch, snack or dinner time in IST | `agent.ts` |
 | Bonus: group orders | Done. The host shares a link; friends add their own dishes without an account; every dish is checked against the host's diet and allergies (and the friend's own allergies); the host brings the items into the cart and orders through the normal preview and confirm. Nothing can be ordered from the link | `src/lib/groups.ts`, `/g/[code]`, `/api/groups/*` |
 
@@ -137,7 +138,7 @@ Run it yourself against any deployment: `BASE_URL=https://twiggy-genie-rust.verc
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 90 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
+| `npm test` | 115 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
 | `BASE_URL=… npx tsx scripts/mcp-smoke.ts` | 22 checks with the official MCP client over Streamable HTTP |
 | `BASE_URL=… node scripts/mcp-smoke-legacy.mjs` | 12 checks with the older MCP SDK 1.x client (2025-era protocol) |
 | `BASE_URL=… npx tsx scripts/scenarios.ts` | Multi-turn edits, change of mind, user-side injection, tracking, streaming |
