@@ -52,7 +52,23 @@ export function modelChain(): LanguageModelV4[] {
       return groqModelIds().map((id) => groq(id) as unknown as LanguageModelV4);
     },
   };
-  return order.flatMap((p) => byProvider[p]?.() ?? []);
+  // Each provider's best model first, then the smaller ones. When Groq rate-limits gpt-oss-120b,
+  // the next try is Gemini's main model, not Groq's smallest one (seen live on 26 Dec: a small
+  // fallback model answered follow-ups as if the conversation had just started).
+  const lists = order.map((p) => byProvider[p]?.() ?? []).filter((l) => l.length);
+  return [...lists.map((l) => l[0]), ...lists.flatMap((l) => l.slice(1))];
+}
+
+/** Set on a call's providerOptions to make the turn's first step call a tool, whichever model answers. */
+export const REQUIRE_TOOL_FIRST = { twiggy: { requireToolFirst: true } } as const;
+
+// The first step of a turn is one whose prompt has no tool results after the latest user message.
+function isFirstStep(prompt: { role: string }[]): boolean {
+  for (let i = prompt.length - 1; i >= 0; i--) {
+    if (prompt[i].role === "tool") return false;
+    if (prompt[i].role === "user") return true;
+  }
+  return true;
 }
 
 export function groqModelIds() {
@@ -122,6 +138,15 @@ async function withTimeout<T>(
   }
 }
 
+// We ask the provider for toolChoice "required" ourselves, so the SDK doesn't turn a stray text
+// answer into a hard error. Providers (Groq, Gemini) honour it, so in practice the model calls a tool.
+type CallOpts = Parameters<LanguageModelV4["doGenerate"]>[0];
+function forceTool(opts: CallOpts): CallOpts {
+  const want = (opts.providerOptions as { twiggy?: { requireToolFirst?: boolean } } | undefined)?.twiggy?.requireToolFirst;
+  if (!want || !opts.tools?.length || !isFirstStep(opts.prompt as { role: string }[])) return opts;
+  return { ...opts, toolChoice: { type: "required" } };
+}
+
 export function withFallback(models: LanguageModelV4[]): LanguageModel {
   const [first] = models;
   const tryEach = async <T>(outer: AbortSignal | undefined, fn: (m: LanguageModelV4, signal: AbortSignal) => PromiseLike<T>): Promise<T> => {
@@ -150,8 +175,8 @@ export function withFallback(models: LanguageModelV4[]): LanguageModel {
     provider: first.provider,
     modelId: first.modelId,
     supportedUrls: first.supportedUrls,
-    doGenerate: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doGenerate({ ...opts, abortSignal })),
-    doStream: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doStream({ ...opts, abortSignal })),
+    doGenerate: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doGenerate({ ...forceTool(opts), abortSignal })),
+    doStream: (opts) => tryEach(opts.abortSignal, (m, abortSignal) => m.doStream({ ...forceTool(opts), abortSignal })),
   };
   return model as unknown as LanguageModel;
 }
@@ -185,6 +210,7 @@ export async function runAgentTurn(user: User, history: ModelMessage[]) {
     messages,
     tools: buildTools({ user, lastUserText: last, requestStartedAt: started, statedBudget: statedBudget(userTexts(messages)) }, trace),
     ...(policy.activeTools ? { activeTools: policy.activeTools as never } : {}),
+    ...(policy.cartGrounded ? { providerOptions: REQUIRE_TOOL_FIRST as never } : {}),
     stopWhen: stepCountIs(MAX_STEPS),
     temperature: 0.2,
     maxRetries: 0, // withFallback moves to the next model instead of retrying an overloaded one

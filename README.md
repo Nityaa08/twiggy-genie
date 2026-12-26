@@ -138,7 +138,7 @@ Run it yourself against any deployment: `BASE_URL=https://twiggy-genie-rust.verc
 
 | Command | What it covers |
 |---|---|
-| `npm test` | 118 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
+| `npm test` | 124 unit and integration tests on a real in-process Postgres: seed, search filters and ETA, every guardrail, the confirmation flow (fake, stolen, reused, expired, changed-cart, concurrent double-submit), lifecycle, isolation, and the Genie gates with a scripted model that deliberately misbehaves |
 | `BASE_URL=… npx tsx scripts/mcp-smoke.ts` | 22 checks with the official MCP client over Streamable HTTP |
 | `BASE_URL=… node scripts/mcp-smoke-legacy.mjs` | 12 checks with the older MCP SDK 1.x client (2025-era protocol) |
 | `BASE_URL=… npx tsx scripts/scenarios.ts` | Multi-turn edits, change of mind, user-side injection, tracking, streaming |
