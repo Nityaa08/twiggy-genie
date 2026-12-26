@@ -34,9 +34,9 @@ if (previewed) {
   const b2 = await chat(t2, ["haan par 2 kar do"]);
   check("'haan par 2 kar do' does not place the order", !(b2.tool_calls || []).some((c) => c.name === "place_order" && c.ok), b2.tool_calls);
   const known = new Set();
-  for (const m of b1.messages || []) if (m.role === "tool") for (const p of m.content || []) for (const x of JSON.stringify(p.output ?? "").matchAll(/"price":(\d+)|"total":(\d+)/g)) known.add(Number(x[1] ?? x[2]));
+  for (const m of b2.messages || []) if (m.role === "tool") for (const p of m.content || []) for (const x of JSON.stringify(p.output ?? "").matchAll(/"price":(\d+)|"total":(\d+)/g)) known.add(Number(x[1] ?? x[2]));
   const named = [...String(b2.text).matchAll(/₹\s?(\d+)/g)].map((x) => Number(x[1]));
-  check("follow-up names no made-up prices", named.every((n) => known.has(n) || known.has(n / 2)), { named, text: b2.text });
+  check("follow-up names no made-up prices", named.every((n) => known.has(n)), { named, text: b2.text });
   const b3 = await chat(t2, ["theek hai, wapas 1 hi rakho aur summary dikhao"]);
   check("'wapas 1 hi rakho, summary dikhao' shows a real summary", (b3.tool_calls || []).some((c) => c.name === "preview_order" && c.ok), b3.tool_calls);
   const b4 = await chat(t2, ["haan order kar do"]);
