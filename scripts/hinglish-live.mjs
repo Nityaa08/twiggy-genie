@@ -1,8 +1,11 @@
 // Live Hinglish conversations against the deployed app. Usage: BASE_URL=... node scripts/hinglish-live.mjs
 const BASE = process.env.BASE_URL;
-const post = async (p, body, token) => {
+// A 503 MODEL_BUSY is the app saying "try again"; retry it twice. Anything else that isn't JSON is a failure.
+const post = async (p, body, token, tries = 3) => {
   const r = await fetch(BASE + p, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
-  return r.json();
+  const text = await r.text();
+  if (r.status === 503 && tries > 1) { console.log("   (model busy, retrying in 15 s)"); await new Promise((res) => setTimeout(res, 15000)); return post(p, body, token, tries - 1); }
+  try { return JSON.parse(text); } catch { throw new Error(`HTTP ${r.status} from ${p}: ${text.slice(0, 120)}`); }
 };
 const token = async (p) => (await post("/api/eval/token", p)).token;
 let fails = 0;
